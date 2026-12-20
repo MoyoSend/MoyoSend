@@ -2,6 +2,7 @@ import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 import { prisma } from "../../db/client";
 import { features } from "./features";
+import { isPaystackConfigured } from "../payments/paystack.service";
 
 const waitlistSchema = z.object({
   email: z.string().email().max(254),
@@ -10,7 +11,9 @@ const waitlistSchema = z.object({
 
 export default async function featuresRoutes(app: FastifyInstance) {
   // Public: the web/mobile apps read this to decide which tiles to show.
-  app.get("/config", async (_req, reply) => reply.send({ features }));
+  app.get("/config", async (_req, reply) =>
+    reply.send({ features, ngnCheckout: isPaystackConfigured() })
+  );
 
   // Public: join the waitlist for a module that isn't live yet. Idempotent
   // per email+feature, and deliberately doesn't reveal whether the email was

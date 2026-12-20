@@ -202,6 +202,10 @@ export default function SignUpPage() {
             <p className="muted">
               Already have an account? <Link to="/login">Log in</Link>
             </p>
+            <p className="muted">
+              By creating an account you agree to our <Link to="/terms">Terms</Link>,{" "}
+              <Link to="/refund-policy">Refund Policy</Link> and <Link to="/privacy">Privacy Policy</Link>.
+            </p>
           </div>
         </div>
       </div>

@@ -1,8 +1,16 @@
 import { randomUUID } from "crypto";
 import { prisma } from "../../db/client";
 import { logger } from "../../utils/logger";
-import { priceBill, MIN_BILL_NGN_MINOR } from "./bills.pricing";
-import { encryptField } from "../../utils/crypto";
+import { env } from "../../config/env";
+import {
+  priceBill,
+  priceBillNgn,
+  MIN_BILL_NGN_MINOR,
+  MIN_BILL_NGN_LOCAL_MINOR,
+  MAX_DAILY_NGN_LOCAL_MINOR,
+} from "./bills.pricing";
+import { initializeTransaction, verifyTransaction, refundTransaction } from "../payments/paystack.service";
+import { encryptField, decryptField } from "../../utils/crypto";
 import { getDataBundlePrice, payBill } from "./suppliers/registry";
 import { getOrCreateSystemAccount, getOrCreateUserWallet, postLedgerEntries } from "../ledger/ledger.service";
 import { runComplianceScreening, ComplianceHoldError } from "../transactions/transactions.service";
@@ -165,28 +173,209 @@ export async function createAndProcessBillPayment(input: CreateBillPaymentInput)
     await tx.billPayment.update({ where: { id: billPayment.id }, data: { status: "FUNDS_COLLECTED" } });
   });
 
-  // --- Dispatch to Flutterwave Bills ---
-  const result = await payBill(input.billerCode, {
+  await dispatchBill({
+    billPaymentId: billPayment.id,
+    billerCode: input.billerCode,
     type: input.type,
     itemCode: input.itemCode,
     phoneNumber: input.phoneNumber,
-    amountNgnMinor: ngnAmountMinor,
+    ngnAmountMinor,
     reference: providerReference,
   });
 
+  return prisma.billPayment.findUniqueOrThrow({ where: { id: billPayment.id } });
+}
+
+/** Send a paid order to the bills supplier and record the outcome. */
+async function dispatchBill(p: {
+  billPaymentId: string;
+  billerCode: string;
+  type: "AIRTIME" | "DATA";
+  itemCode: string;
+  phoneNumber: string;
+  ngnAmountMinor: bigint;
+  reference: string;
+}) {
+  const result = await payBill(p.billerCode, {
+    type: p.type,
+    itemCode: p.itemCode,
+    phoneNumber: p.phoneNumber,
+    amountNgnMinor: p.ngnAmountMinor,
+    reference: p.reference,
+  });
+
   if (result.providerTxRef) {
-    await prisma.billPayment.update({ where: { id: billPayment.id }, data: { providerTxRef: result.providerTxRef } });
+    await prisma.billPayment.update({ where: { id: p.billPaymentId }, data: { providerTxRef: result.providerTxRef } });
   }
 
   if (result.status === "ACCEPTED") {
-    await prisma.billPayment.update({ where: { id: billPayment.id }, data: { status: "SENT_TO_PROVIDER" } });
+    await prisma.billPayment.update({ where: { id: p.billPaymentId }, data: { status: "SENT_TO_PROVIDER" } });
     // Some suppliers (VTpass) confirm delivery synchronously.
-    if (result.delivered) await confirmBillPayment(billPayment.id);
+    if (result.delivered) await confirmBillPayment(p.billPaymentId);
   } else {
-    await refundBillPayment(billPayment.id, result.reason ?? "provider_rejected");
+    await refundBillPayment(p.billPaymentId, result.reason ?? "provider_rejected");
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Naira checkout (Paystack) — for customers paying inside Nigeria.
+// Two steps: create the order + hosted checkout, then, once Paystack confirms
+// payment (webhook and/or the customer's return visit), fulfil it exactly once.
+// ---------------------------------------------------------------------------
+
+interface CreateNgnCheckoutInput {
+  idempotencyKey: string;
+  userId: string;
+  userEmail: string;
+  type: "AIRTIME" | "DATA";
+  network: string;
+  billerCode: string;
+  itemCode: string;
+  phoneNumber: string;
+  ngnAmountMinor?: bigint;
+}
+
+export async function createNgnBillCheckout(input: CreateNgnCheckoutInput) {
+  const existing = await prisma.billPayment.findUnique({ where: { idempotencyKey: input.idempotencyKey } });
+  if (existing?.paystackReference) {
+    // Replay: send the customer back to the same checkout rather than
+    // creating a second order.
+    const { authorizationUrl } = await initializeTransaction({
+      email: input.userEmail,
+      amountKobo: existing.sendAmount,
+      reference: existing.paystackReference,
+      callbackUrl: `${env.FRONTEND_URL}/dashboard?tab=bills`,
+    }).catch(() => ({ authorizationUrl: "" }));
+    return { billPaymentId: existing.id, authorizationUrl };
   }
 
-  return prisma.billPayment.findUniqueOrThrow({ where: { id: billPayment.id } });
+  let ngnAmountMinor: bigint;
+  if (input.type === "DATA") {
+    const bundlePrice = await getDataBundlePrice(input.billerCode, input.itemCode);
+    if (bundlePrice === null) throw new Error("That data bundle is no longer available");
+    ngnAmountMinor = bundlePrice;
+  } else {
+    if (input.ngnAmountMinor === undefined || input.ngnAmountMinor <= 0n) {
+      throw new Error("ngnAmountMinor is required for airtime top-ups");
+    }
+    ngnAmountMinor = input.ngnAmountMinor;
+  }
+  if (ngnAmountMinor < MIN_BILL_NGN_LOCAL_MINOR) throw new Error("The minimum order is ₦100");
+
+  // Simple daily cap per user (the card-based compliance screening is
+  // deliberately not applied to naira airtime/data, which needs no KYC).
+  const since = new Date(Date.now() - 24 * 60 * 60 * 1000);
+  const recent = await prisma.billPayment.aggregate({
+    where: {
+      userId: input.userId,
+      paymentProvider: "PAYSTACK",
+      createdAt: { gte: since },
+      status: { in: ["FUNDS_COLLECTED", "SENT_TO_PROVIDER", "SUCCESSFUL"] },
+    },
+    _sum: { ngnAmountMinor: true },
+  });
+  if ((recent._sum.ngnAmountMinor ?? 0n) + ngnAmountMinor > MAX_DAILY_NGN_LOCAL_MINOR) {
+    throw new Error("You've reached today's limit for bill payments. Please try again tomorrow.");
+  }
+
+  const price = priceBillNgn(ngnAmountMinor);
+  const paystackReference = `ms_${randomUUID().replace(/-/g, "")}`;
+
+  const billPayment = await prisma.billPayment.create({
+    data: {
+      idempotencyKey: input.idempotencyKey,
+      userId: input.userId,
+      type: input.type,
+      network: input.network,
+      phoneNumber: encryptField(input.phoneNumber),
+      billerCode: input.billerCode,
+      itemCode: input.itemCode,
+      sendAmount: price.totalMinor, // what the customer pays, in kobo
+      sendCurrency: "NGN",
+      ngnAmountMinor,
+      fxRateLocked: 1,
+      feeAmount: price.feeMinor,
+      status: "CREATED",
+      providerReference: randomUUID(),
+      paymentProvider: "PAYSTACK",
+      paystackReference,
+    },
+  });
+
+  const { authorizationUrl } = await initializeTransaction({
+    email: input.userEmail,
+    amountKobo: price.totalMinor,
+    reference: paystackReference,
+    callbackUrl: `${env.FRONTEND_URL}/dashboard?tab=bills`,
+    metadata: { billPaymentId: billPayment.id, type: input.type, network: input.network },
+  });
+
+  return { billPaymentId: billPayment.id, authorizationUrl };
+}
+
+/**
+ * Fulfil a Paystack-paid order. Safe to call any number of times, from the
+ * webhook and the customer's return visit at once: Paystack is asked directly
+ * whether the money really arrived and for exactly the right amount, and the
+ * order is claimed with a single atomic status change so it can only ever be
+ * sent to the supplier once.
+ */
+export async function completePaystackBill(paystackReference: string) {
+  const bill = await prisma.billPayment.findUnique({ where: { paystackReference } });
+  if (!bill) return null;
+  if (bill.status !== "CREATED") return bill; // already processed (or being processed)
+
+  const verified = await verifyTransaction(paystackReference);
+  if (!verified.paid) return bill; // not paid (yet) — leave the order as is
+  if (verified.currency !== "NGN" || verified.amountKobo !== bill.sendAmount) {
+    logger.error(
+      { billPaymentId: bill.id, expected: bill.sendAmount.toString(), got: verified.amountKobo.toString() },
+      "bills.paystack.amount_mismatch"
+    );
+    await prisma.billPayment.update({
+      where: { id: bill.id },
+      data: { status: "FAILED", failureReason: "paystack_amount_mismatch;REFUND_MANUALLY" },
+    });
+    return prisma.billPayment.findUniqueOrThrow({ where: { id: bill.id } });
+  }
+
+  const claimed = await prisma.$transaction(async (tx) => {
+    const claim = await tx.billPayment.updateMany({
+      where: { id: bill.id, status: "CREATED" },
+      data: { status: "FUNDS_COLLECTED" },
+    });
+    if (claim.count === 0) return false; // another request got here first
+
+    const wallet = await getOrCreateUserWallet(bill.userId, "NGN", tx);
+    const feeAccount = await getOrCreateSystemAccount("FEES_REVENUE", "NGN", tx);
+    const inTransit = await getOrCreateSystemAccount("PAYOUT_IN_TRANSIT", "NGN", tx);
+    const platformCash = await getOrCreateSystemAccount("PLATFORM_CASH", "NGN", tx);
+    await postLedgerEntries(
+      { billPaymentId: bill.id },
+      [
+        { accountId: platformCash.id, direction: "DEBIT", amountMinor: bill.sendAmount, currency: "NGN" },
+        { accountId: wallet.id, direction: "CREDIT", amountMinor: bill.sendAmount, currency: "NGN" },
+        { accountId: wallet.id, direction: "DEBIT", amountMinor: bill.sendAmount, currency: "NGN" },
+        { accountId: feeAccount.id, direction: "CREDIT", amountMinor: bill.feeAmount, currency: "NGN" },
+        { accountId: inTransit.id, direction: "CREDIT", amountMinor: bill.sendAmount - bill.feeAmount, currency: "NGN" },
+      ],
+      tx
+    );
+    return true;
+  });
+  if (!claimed) return prisma.billPayment.findUniqueOrThrow({ where: { id: bill.id } });
+
+  await dispatchBill({
+    billPaymentId: bill.id,
+    billerCode: bill.billerCode,
+    type: bill.type,
+    itemCode: bill.itemCode,
+    phoneNumber: decryptField(bill.phoneNumber),
+    ngnAmountMinor: bill.ngnAmountMinor,
+    reference: bill.providerReference ?? bill.id,
+  });
+
+  return prisma.billPayment.findUniqueOrThrow({ where: { id: bill.id } });
 }
 
 /**
@@ -236,9 +425,13 @@ export async function refundBillPayment(billPaymentId: string, reason: string) {
   // The idempotency key makes retries (e.g. a repeated webhook) safe: Stripe
   // will never refund the same payment twice.
   const bill = await prisma.billPayment.findUniqueOrThrow({ where: { id: billPaymentId } });
-  if (bill.paymentIntentId) {
+  if (bill.paymentIntentId || bill.paystackReference) {
     try {
-      await refundPaymentIntent(bill.paymentIntentId, { billPaymentId, reason }, `refund_bill_${billPaymentId}`);
+      if (bill.paymentProvider === "PAYSTACK" && bill.paystackReference) {
+        await refundTransaction(bill.paystackReference, reason);
+      } else if (bill.paymentIntentId) {
+        await refundPaymentIntent(bill.paymentIntentId, { billPaymentId, reason }, `refund_bill_${billPaymentId}`);
+      }
       logger.info({ billPaymentId }, "bills.card_refunded");
     } catch (err) {
       // Don't throw: the order is already marked refunded internally. Flag it

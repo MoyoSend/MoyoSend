@@ -247,7 +247,35 @@ export const api = {
   createSetupIntent: () => request<{ clientSecret: string }>("/payments/setup-intent", { method: "POST", body: {} }),
 
   getConfig: () =>
-    request<{ features: { sendMoney: boolean; wallet: boolean; bills: boolean; esim: boolean } }>("/config"),
+    request<{
+      features: { sendMoney: boolean; wallet: boolean; bills: boolean; esim: boolean };
+      ngnCheckout?: boolean;
+    }>("/config"),
+
+  getNgnBillPrice: (ngnAmountMinor: number) =>
+    request<{ ngnAmountMinor: string; feeMinor: string; totalMinor: string; minNgnMinor: string }>(
+      `/bills/ngn-price?ngnAmountMinor=${ngnAmountMinor}`
+    ),
+
+  createNgnCheckout: (
+    input: {
+      type: "AIRTIME" | "DATA";
+      network: string;
+      billerCode: string;
+      itemCode: string;
+      phoneNumber: string;
+      ngnAmountMinor?: string;
+    },
+    idempotencyKey: string
+  ) =>
+    request<{ billPaymentId: string; authorizationUrl: string }>("/bills/ngn-checkout", {
+      method: "POST",
+      body: input,
+      idempotencyKey,
+    }),
+
+  verifyBillPayment: (id: string) =>
+    request<{ billPayment: BillPayment }>(`/bills/${id}/verify`, { method: "POST" }),
 
   joinWaitlist: (email: string, feature: "SEND_MONEY" | "ESIM") =>
     request<{ ok: boolean }>("/waitlist", { method: "POST", body: { email, feature } }),

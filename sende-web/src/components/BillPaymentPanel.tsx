@@ -13,17 +13,23 @@ import CardPaymentForm from "./CardPaymentForm";
 import { stripePromise } from "../lib/stripeClient";
 
 const SEND_ORIGIN_LABELS: Record<string, string> = {
+  NGN: "Nigeria — pay in naira",
   GBP: "United Kingdom",
   EUR: "Eurozone",
   USD: "United States",
   MYR: "Malaysia",
 };
 
-// Minimum order (₦2,000) — kept in sync with MIN_BILL_NGN_MINOR on the backend.
+// Minimum order — kept in sync with MIN_BILL_NGN_MINOR (₦2,000, paying from
+// abroad) and MIN_BILL_NGN_LOCAL_MINOR (₦100, paying in naira) on the backend.
 const MIN_NGN_MINOR = 200_000;
+const MIN_NGN_LOCAL_MINOR = 10_000;
 const QUICK_AMOUNTS = [2000, 3000, 5000, 10000];
+const QUICK_AMOUNTS_LOCAL = [200, 500, 1000, 2000, 5000];
+const PENDING_BILL_KEY = "moyosend_pending_bill";
 
 function money(minor: number, currency: string) {
+  if (currency === "NGN") return `₦${(minor / 100).toLocaleString(undefined, { minimumFractionDigits: 2 })}`;
   return `${(minor / 100).toFixed(2)} ${currency}`;
 }
 
@@ -65,16 +71,58 @@ export default function BillPaymentPanel() {
   const [creatingIntent, setCreatingIntent] = useState(false);
   const [clientSecret, setClientSecret] = useState<string | null>(null);
   const [pendingSubmit, setPendingSubmit] = useState<{ ref: string; sendAmountMinor: string } | null>(null);
+  const [ngnEnabled, setNgnEnabled] = useState(false);
+  const [returnMessage, setReturnMessage] = useState<string | null>(null);
+
+  const isNgn = sendCurrency === "NGN";
+  const minNgnMinor = isNgn ? MIN_NGN_LOCAL_MINOR : MIN_NGN_MINOR;
 
   useEffect(() => {
-    api.listCorridors().then(({ corridors }) => {
+    Promise.all([
+      api.listCorridors(),
+      api.getConfig().catch(() => ({ ngnCheckout: false })),
+    ]).then(([{ corridors }, config]) => {
       const ngCorridors = corridors.filter((c) => c.receiveCountry === "NG");
       setCorridors(ngCorridors);
-      if (ngCorridors.length > 0 && ngCorridors[0]) {
-        setSendCurrency(ngCorridors[0].sendCurrency);
-      }
+      const ngn = Boolean(config.ngnCheckout);
+      setNgnEnabled(ngn);
+      if (ngn) setSendCurrency("NGN");
+      else if (ngCorridors.length > 0 && ngCorridors[0]) setSendCurrency(ngCorridors[0].sendCurrency);
       setCorridorsLoaded(true);
     });
+  }, []);
+
+  // Back from Paystack: confirm the payment with the server and show the outcome.
+  useEffect(() => {
+    let id: string | null = null;
+    try {
+      id = sessionStorage.getItem(PENDING_BILL_KEY);
+    } catch {
+      /* ignore */
+    }
+    if (!id) return;
+    try {
+      sessionStorage.removeItem(PENDING_BILL_KEY);
+    } catch {
+      /* ignore */
+    }
+    window.history.replaceState({}, "", "/dashboard?tab=bills");
+    api
+      .verifyBillPayment(id)
+      .then(({ billPayment }) => {
+        if (["SENT_TO_PROVIDER", "SUCCESSFUL"].includes(billPayment.status)) {
+          setReturnMessage("Payment received. Your order is on its way — check the history below for status.");
+          setResult("success");
+        } else if (billPayment.status === "REFUNDED") {
+          setReturnMessage("The network couldn't deliver this order, so your payment has been refunded.");
+          setResult("success");
+        } else if (billPayment.status === "CREATED") {
+          setError("We haven't received your payment yet. If you were charged, it will update here shortly.");
+        } else {
+          setError("Something went wrong with this order. If you were charged, contact support and we'll fix it.");
+        }
+      })
+      .catch(() => setError("Couldn't confirm your payment. If you were charged, it will update shortly."));
   }, []);
 
   useEffect(() => {
@@ -86,7 +134,7 @@ export default function BillPaymentPanel() {
 
   const sendCurrencyOptions = useMemo(() => {
     const seen = new Set<string>();
-    const list: string[] = [];
+    const list: string[] = ngnEnabled ? ["NGN"] : [];
     for (const c of corridors) {
       if (!seen.has(c.sendCurrency)) {
         seen.add(c.sendCurrency);
@@ -94,7 +142,7 @@ export default function BillPaymentPanel() {
       }
     }
     return list;
-  }, [corridors]);
+  }, [corridors, ngnEnabled]);
 
   useEffect(() => {
     api.listBillNetworks(type).then(({ networks }) => {
@@ -125,7 +173,7 @@ export default function BillPaymentPanel() {
   // The naira amount being bought (in kobo), or null if not chosen yet.
   const targetNgnMinor =
     type === "DATA" ? (selectedBundle ? Number(selectedBundle.amountNgnMinor) : null) : Number(ngnAmount) * 100;
-  const belowMinimum = targetNgnMinor !== null && targetNgnMinor > 0 && targetNgnMinor < MIN_NGN_MINOR;
+  const belowMinimum = targetNgnMinor !== null && targetNgnMinor > 0 && targetNgnMinor < minNgnMinor;
 
   // Live price breakdown from the server — the exact same numbers the
   // backend will charge, so what the customer sees is what they pay.
@@ -136,8 +184,15 @@ export default function BillPaymentPanel() {
     }
     let cancelled = false;
     setEstimating(true);
-    api
-      .getBillPrice(sendCurrency, Math.round(targetNgnMinor))
+    const request = isNgn
+      ? api.getNgnBillPrice(Math.round(targetNgnMinor)).then((p) => ({
+          rate: 1,
+          baseMinor: p.ngnAmountMinor,
+          feeMinor: p.feeMinor,
+          totalMinor: p.totalMinor,
+        }))
+      : api.getBillPrice(sendCurrency, Math.round(targetNgnMinor));
+    request
       .then((p) => {
         if (cancelled) return;
         setPrice({
@@ -156,7 +211,42 @@ export default function BillPaymentPanel() {
     return () => {
       cancelled = true;
     };
-  }, [sendCurrency, targetNgnMinor, belowMinimum]);
+  }, [sendCurrency, targetNgnMinor, belowMinimum, isNgn]);
+
+  // Naira checkout: create the order, then hand the customer to Paystack's
+  // hosted page (card, bank transfer or USSD). Delivery happens only after
+  // Paystack confirms payment.
+  async function startNgnCheckout() {
+    if (!selectedNetwork || !phoneNumber || belowMinimum) return;
+    if (type === "DATA" && !selectedBundle) return;
+    setError(null);
+    setCreatingIntent(true);
+    try {
+      const itemCode = type === "DATA" ? selectedBundle!.itemCode : selectedNetwork.itemCode;
+      const res = await api.createNgnCheckout(
+        {
+          type,
+          network: selectedNetwork.network,
+          billerCode: selectedNetwork.billerCode,
+          itemCode,
+          phoneNumber,
+          ngnAmountMinor: type === "DATA" ? undefined : String(Math.round(Number(ngnAmount) * 100)),
+        },
+        newIdempotencyKey()
+      );
+      if (!res.authorizationUrl) throw new Error("no checkout url");
+      try {
+        sessionStorage.setItem(PENDING_BILL_KEY, res.billPaymentId);
+      } catch {
+        /* the webhook still fulfils the order even if we can't remember it here */
+      }
+      window.location.href = res.authorizationUrl;
+    } catch (err) {
+      console.error("startNgnCheckout failed:", err);
+      setError("Couldn't start the payment. Please try again.");
+      setCreatingIntent(false);
+    }
+  }
 
   // Exact amount to charge right now — fetched fresh when the user taps Pay.
   async function computeChargeAmount(): Promise<string | null> {
@@ -259,6 +349,7 @@ export default function BillPaymentPanel() {
 
   function resetForm() {
     setResult(null);
+    setReturnMessage(null);
     setError(null);
     setPhoneNumber("");
     setNumberConfirmed(false);
@@ -271,7 +362,7 @@ export default function BillPaymentPanel() {
     setPendingSubmit(null);
   }
 
-  if (corridorsLoaded && sendCurrencyOptions.length === 0) {
+  if (corridorsLoaded && sendCurrencyOptions.length === 0 && !returnMessage) {
     return (
       <section className="empty-state">
         <h2>Pay bills in Nigeria</h2>
@@ -285,7 +376,9 @@ export default function BillPaymentPanel() {
       <section>
         <h2>Pay bills in Nigeria</h2>
         <div className="empty-state">
-          {result === "success" && <p className="success">Payment submitted — check history below for status.</p>}
+          {result === "success" && (
+            <p className="success">{returnMessage ?? "Payment submitted — check history below for status."}</p>
+          )}
           {result === "hold" && <p className="warn">This payment needs a quick manual review before it can proceed.</p>}
           <button className="btn-primary" onClick={resetForm}>
             Make another payment
@@ -300,11 +393,12 @@ export default function BillPaymentPanel() {
       <h2>Pay bills in Nigeria</h2>
       <div className="send-form">
         <label>
-          You send from
+          You are paying from
           <select value={sendCurrency} onChange={(e) => setSendCurrency(e.target.value)}>
             {sendCurrencyOptions.map((currency) => (
               <option key={currency} value={currency}>
-                {SEND_ORIGIN_LABELS[currency] ?? currency} ({currency})
+                {SEND_ORIGIN_LABELS[currency] ?? currency}
+                {currency === "NGN" ? "" : ` (${currency})`}
               </option>
             ))}
           </select>
@@ -375,10 +469,16 @@ export default function BillPaymentPanel() {
           <div>
             <label>
               How much airtime? (NGN)
-              <input type="number" min="2000" step="500" value={ngnAmount} onChange={(e) => setNgnAmount(e.target.value)} />
+              <input
+                type="number"
+                min={minNgnMinor / 100}
+                step="100"
+                value={ngnAmount}
+                onChange={(e) => setNgnAmount(e.target.value)}
+              />
             </label>
             <div className="quick-amounts">
-              {QUICK_AMOUNTS.map((a) => (
+              {(isNgn ? QUICK_AMOUNTS_LOCAL : QUICK_AMOUNTS).map((a) => (
                 <button
                   type="button"
                   key={a}
@@ -394,7 +494,7 @@ export default function BillPaymentPanel() {
 
         {belowMinimum && (
           <p className="hint">
-            The minimum order is ₦2,000.{" "}
+            The minimum order is ₦{(minNgnMinor / 100).toLocaleString()}.{" "}
             {type === "DATA" ? "Please choose a larger bundle." : "Please enter a larger amount."}
           </p>
         )}
@@ -408,12 +508,14 @@ export default function BillPaymentPanel() {
               </span>
               <span>{money(price.baseMinor, sendCurrency)}</span>
             </div>
-            <div className="price-row price-row-muted">
-              <span>
-                Exchange rate: 1 {sendCurrency} = ₦{price.rate.toFixed(2)} (real market rate, no markup)
-              </span>
-              <span />
-            </div>
+            {!isNgn && (
+              <div className="price-row price-row-muted">
+                <span>
+                  Exchange rate: 1 {sendCurrency} = ₦{price.rate.toFixed(2)} (real market rate, no markup)
+                </span>
+                <span />
+              </div>
+            )}
             <div className="price-row">
               <span>Service fee</span>
               <span>{money(price.feeMinor, sendCurrency)}</span>
@@ -435,7 +537,11 @@ export default function BillPaymentPanel() {
           </label>
         )}
 
-        {savedCards.length > 0 && !clientSecret && (
+        {isNgn && price && (
+          <p className="hint">You'll choose card, bank transfer or USSD on the next secure page.</p>
+        )}
+
+        {!isNgn && savedCards.length > 0 && !clientSecret && (
           <label>
             Pay with
             <select value={selectedCardId} onChange={(e) => setSelectedCardId(e.target.value)}>
@@ -449,7 +555,7 @@ export default function BillPaymentPanel() {
           </label>
         )}
 
-        {selectedCardId === "new" && !clientSecret && (
+        {!isNgn && selectedCardId === "new" && !clientSecret && (
           <label className="checkbox-label">
             <input
               type="checkbox"
@@ -492,7 +598,7 @@ export default function BillPaymentPanel() {
               !numberConfirmed ||
               (type === "DATA" ? !selectedBundle : !(Number(ngnAmount) > 0))
             }
-            onClick={startPayment}
+            onClick={isNgn ? startNgnCheckout : startPayment}
           >
             {creatingIntent ? "Preparing payment…" : price ? `Pay ${money(price.totalMinor, sendCurrency)}` : "Pay"}
           </button>

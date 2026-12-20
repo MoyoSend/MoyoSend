@@ -35,6 +35,27 @@ export interface BillPrice {
   totalMinor: bigint; // what the customer pays
 }
 
+// ---- Naira pricing (customers paying inside Nigeria) ----
+// No FX: the customer pays the naira value plus a small disclosed service
+// fee that covers Paystack's processing cost. Supplier commission (VTpass)
+// is the margin. Tune these constants once real Paystack/VTpass rates are
+// confirmed on their official pricing pages.
+export const MIN_BILL_NGN_LOCAL_MINOR = 10_000n; // ₦100
+export const MAX_DAILY_NGN_LOCAL_MINOR = 50_000_000n; // ₦500,000 per user per 24h
+const NGN_FLAT_FEE_MINOR = 5_000n; // ₦50
+const NGN_FEE_BPS = 100n; // 1.00%
+
+export interface NgnBillPrice {
+  ngnAmountMinor: bigint;
+  feeMinor: bigint;
+  totalMinor: bigint;
+}
+
+export function priceBillNgn(ngnAmountMinor: bigint): NgnBillPrice {
+  const feeMinor = NGN_FLAT_FEE_MINOR + (ngnAmountMinor * NGN_FEE_BPS) / 10_000n;
+  return { ngnAmountMinor, feeMinor, totalMinor: ngnAmountMinor + feeMinor };
+}
+
 export async function priceBill(sendCurrency: string, ngnAmountMinor: bigint): Promise<BillPrice> {
   // Margin of 0: the customer gets the real mid-market rate, with our
   // charge shown separately as the service fee.

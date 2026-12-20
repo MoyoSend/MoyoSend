@@ -4,10 +4,11 @@ import { prisma } from "../../db/client";
 import { requireAuth } from "../../middleware/auth";
 import { requireIdempotencyKey, getIdempotencyKey } from "../../middleware/idempotency";
 import { listNetworks, listDataBundles } from "./suppliers/registry";
-import { createAndProcessBillPayment } from "./bill.service";
+import { createAndProcessBillPayment, createNgnBillCheckout, completePaystackBill } from "./bill.service";
 import { ComplianceHoldError } from "../transactions/transactions.service";
 import { requireFeature } from "../features/features";
-import { priceBill, MIN_BILL_NGN_MINOR } from "./bills.pricing";
+import { priceBill, priceBillNgn, MIN_BILL_NGN_MINOR, MIN_BILL_NGN_LOCAL_MINOR } from "./bills.pricing";
+import { isPaystackConfigured } from "../payments/paystack.service";
 
 const createBillPaymentSchema = z
   .object({
@@ -60,6 +61,70 @@ export default async function billsRoutes(app: FastifyInstance) {
       totalMinor: price.totalMinor.toString(),
       minNgnMinor: MIN_BILL_NGN_MINOR.toString(),
     });
+  });
+
+  // Naira price (customers paying inside Nigeria): no FX, just the amount
+  // plus a small disclosed service fee.
+  app.get("/bills/ngn-price", async (req, reply) => {
+    const query = z.object({ ngnAmountMinor: z.coerce.bigint().positive() }).parse(req.query);
+    if (query.ngnAmountMinor < MIN_BILL_NGN_LOCAL_MINOR) {
+      return reply.badRequest("The minimum order is ₦100");
+    }
+    const price = priceBillNgn(query.ngnAmountMinor);
+    return reply.send({
+      ngnAmountMinor: price.ngnAmountMinor.toString(),
+      feeMinor: price.feeMinor.toString(),
+      totalMinor: price.totalMinor.toString(),
+      minNgnMinor: MIN_BILL_NGN_LOCAL_MINOR.toString(),
+    });
+  });
+
+  // Start a naira checkout: creates the order and returns the Paystack page
+  // the customer is redirected to. Nothing is delivered until Paystack
+  // confirms payment (see completePaystackBill).
+  app.post(
+    "/bills/ngn-checkout",
+    {
+      onRequest: [requireFeature("bills")],
+      preHandler: [requireIdempotencyKey],
+      config: { rateLimit: { max: 20, timeWindow: "1 minute" } },
+    },
+    async (req, reply) => {
+      if (!isPaystackConfigured()) return reply.serviceUnavailable("Naira payments are not available yet");
+      const body = z
+        .object({
+          type: z.enum(["AIRTIME", "DATA"]),
+          network: z.string().min(1),
+          billerCode: z.string().min(1),
+          itemCode: z.string().min(1),
+          phoneNumber: z.string().min(5),
+          ngnAmountMinor: z.coerce.bigint().positive().optional(),
+        })
+        .parse(req.body);
+      const user = await prisma.user.findUniqueOrThrow({ where: { id: req.user.sub } });
+      try {
+        const out = await createNgnBillCheckout({
+          idempotencyKey: getIdempotencyKey(req),
+          userId: user.id,
+          userEmail: user.email,
+          ...body,
+        });
+        return reply.code(201).send(out);
+      } catch (err) {
+        return reply.badRequest(err instanceof Error ? err.message : "Couldn't start the payment");
+      }
+    }
+  );
+
+  // Called when the customer returns from Paystack (and safe to repeat):
+  // confirms payment with Paystack and fulfils the order if it's paid.
+  app.post("/bills/:id/verify", async (req, reply) => {
+    const params = z.object({ id: z.string().uuid() }).parse(req.params);
+    const bill = await prisma.billPayment.findFirst({ where: { id: params.id, userId: req.user.sub } });
+    if (!bill) return reply.notFound();
+    if (!bill.paystackReference) return reply.send({ billPayment: bill });
+    const updated = await completePaystackBill(bill.paystackReference);
+    return reply.send({ billPayment: updated ?? bill });
   });
 
   app.post(

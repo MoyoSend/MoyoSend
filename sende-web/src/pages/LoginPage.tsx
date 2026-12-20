@@ -140,6 +140,10 @@ export default function LoginPage() {
             <p className="muted">
               New to MoyoSend? <Link to="/signup">Create an account</Link>
             </p>
+            <p className="muted">
+              <Link to="/terms">Terms</Link> · <Link to="/refund-policy">Refund Policy</Link> ·{" "}
+              <Link to="/privacy">Privacy</Link>
+            </p>
           </div>
         </div>
       </div>

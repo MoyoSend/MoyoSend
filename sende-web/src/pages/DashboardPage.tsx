@@ -25,7 +25,11 @@ function statusBadgeClass(status: string) {
 }
 export default function DashboardPage() {
   const { user, logout, newDeviceAlert, dismissNewDeviceAlert } = useAuth();
-  const [tab, setTab] = useState<Tab>("home");
+  // Returning from Paystack lands on /dashboard?tab=bills (plus its own
+  // trxref/reference params), so open the bills tab directly in that case.
+  const [tab, setTab] = useState<Tab>(() =>
+    new URLSearchParams(window.location.search).get("tab") === "bills" ? "bills" : "home"
+  );
   // Defaults are the conservative (licensing-safe) state, used until /config
   // loads or if it fails: money transfer and wallet hidden, bills on.
   const [features, setFeatures] = useState({ sendMoney: false, wallet: false, bills: true, esim: false });

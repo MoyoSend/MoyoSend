@@ -59,6 +59,12 @@ const envSchema = z.object({
   VTPASS_SECRET_KEY: z.string().optional(),
   VTPASS_ENVIRONMENT: z.enum(["sandbox", "live"]).default("sandbox"),
 
+  // Paystack — collects naira payments (card, bank transfer, USSD) from
+  // customers inside Nigeria for airtime/data/bills. Optional: until it is
+  // set, the naira checkout stays hidden in the UI. The same secret key
+  // signs inbound webhooks (HMAC-SHA512 in the x-paystack-signature header).
+  PAYSTACK_SECRET_KEY: z.string().optional(),
+
   // Product feature flags. Money transfer and the stored-value wallet stay
   // OFF until the licensing position is settled (FCA registration / agent
   // arrangement); bills and eSIM are plain merchant sales and can run now.

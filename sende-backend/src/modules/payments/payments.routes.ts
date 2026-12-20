@@ -15,6 +15,8 @@ import {
   createBillingRequestFlow,
   verifyWebhookSignature,
 } from "./gocardless.service";
+import { verifyPaystackSignature } from "./paystack.service";
+import { completePaystackBill } from "../bills/bill.service";
 import { prisma } from "../../db/client";
 import { logger } from "../../utils/logger";
 import { env } from "../../config/env";
@@ -140,6 +142,42 @@ export default async function paymentsRoutes(app: FastifyInstance) {
       // Event handling (payment_intent.succeeded / payment_failed) comes
       // in the next step, once we've confirmed this endpoint is reachable.
 
+      return reply.send({ received: true });
+    });
+  });
+
+  // Paystack signs the raw body with HMAC-SHA512 (x-paystack-signature).
+  // On charge.success we re-verify with Paystack and fulfil the order.
+  app.register(async function paystackWebhookScope(instance) {
+    instance.addContentTypeParser("application/json", { parseAs: "buffer" }, (_req, body, done) => {
+      done(null, body);
+    });
+
+    instance.post("/webhooks/paystack", async (req, reply) => {
+      const signature = req.headers["x-paystack-signature"];
+      if (typeof signature !== "string") return reply.unauthorized("Missing Paystack signature");
+      if (!verifyPaystackSignature(req.body as Buffer, signature)) {
+        logger.warn("payments.paystack.invalid_webhook_signature");
+        return reply.unauthorized("Invalid Paystack signature");
+      }
+
+      let event: { event?: string; data?: { reference?: string } } = {};
+      try {
+        event = JSON.parse((req.body as Buffer).toString("utf8"));
+      } catch {
+        return reply.badRequest("Invalid payload");
+      }
+      logger.info({ type: event.event }, "payments.paystack.webhook_received");
+
+      if (event.event === "charge.success" && event.data?.reference) {
+        try {
+          await completePaystackBill(event.data.reference);
+        } catch (err) {
+          // Return 500 so Paystack retries the webhook.
+          logger.error({ err, reference: event.data.reference }, "payments.paystack.fulfil_failed");
+          return reply.internalServerError("Fulfilment failed");
+        }
+      }
       return reply.send({ received: true });
     });
   });
