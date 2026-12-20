@@ -19,6 +19,14 @@ const SEND_ORIGIN_LABELS: Record<string, string> = {
   MYR: "Malaysia",
 };
 
+// Minimum order (₦2,000) — kept in sync with MIN_BILL_NGN_MINOR on the backend.
+const MIN_NGN_MINOR = 200_000;
+const QUICK_AMOUNTS = [2000, 3000, 5000, 10000];
+
+function money(minor: number, currency: string) {
+  return `${(minor / 100).toFixed(2)} ${currency}`;
+}
+
 function billStatusBadgeClass(status: string) {
   if (["COMPLETED", "SUCCESS", "SUCCESSFUL", "PAID"].includes(status)) return "status-badge-success";
   if (["FAILED", "REJECTED", "REFUNDED"].includes(status)) return "status-badge-fail";
@@ -38,7 +46,12 @@ export default function BillPaymentPanel() {
   const [selectedBundle, setSelectedBundle] = useState<BillDataBundle | null>(null);
   const [phoneNumber, setPhoneNumber] = useState("");
   const [ngnAmount, setNgnAmount] = useState("1000");
-  const [estimatedSendAmount, setEstimatedSendAmount] = useState<number | null>(null);
+  const [price, setPrice] = useState<{
+    rate: number;
+    baseMinor: number;
+    feeMinor: number;
+    totalMinor: number;
+  } | null>(null);
   const [estimating, setEstimating] = useState(false);
   const [sending, setSending] = useState(false);
   const [result, setResult] = useState<"success" | "hold" | null>(null);
@@ -108,68 +121,54 @@ export default function BillPaymentPanel() {
     api.listBillPayments().then(({ billPayments }) => setHistory(billPayments));
   }, [result]);
 
-  const selectedCorridor = useMemo(
-    () => corridors.find((c) => c.sendCurrency === sendCurrency) ?? null,
-    [corridors, sendCurrency]
-  );
+  // The naira amount being bought (in kobo), or null if not chosen yet.
+  const targetNgnMinor =
+    type === "DATA" ? (selectedBundle ? Number(selectedBundle.amountNgnMinor) : null) : Number(ngnAmount) * 100;
+  const belowMinimum = targetNgnMinor !== null && targetNgnMinor > 0 && targetNgnMinor < MIN_NGN_MINOR;
 
-  // Live preview of what this payment will actually cost — mirrors the
-  // exact base+fee math bill.service.ts uses server-side, so the number
-  // shown here matches what's actually charged.
+  // Live price breakdown from the server — the exact same numbers the
+  // backend will charge, so what the customer sees is what they pay.
   useEffect(() => {
-    const targetNgnAmountMinor =
-      type === "DATA" ? (selectedBundle ? Number(selectedBundle.amountNgnMinor) : null) : Number(ngnAmount) * 100;
-
-    if (!selectedCorridor || !targetNgnAmountMinor || targetNgnAmountMinor <= 0) {
-      setEstimatedSendAmount(null);
+    if (!sendCurrency || !targetNgnMinor || targetNgnMinor <= 0 || belowMinimum) {
+      setPrice(null);
       return;
     }
-
     let cancelled = false;
     setEstimating(true);
     api
-      .getQuote(sendCurrency, "NGN", selectedCorridor.id)
-      .then((quote) => {
+      .getBillPrice(sendCurrency, Math.round(targetNgnMinor))
+      .then((p) => {
         if (cancelled) return;
-        const baseSendAmountMinor = Math.ceil(targetNgnAmountMinor / quote.appliedRate);
-        const feeAmountMinor =
-          Number(selectedCorridor.feeFlatMinor) + Math.floor((baseSendAmountMinor * selectedCorridor.feeBps) / 10_000);
-        setEstimatedSendAmount((baseSendAmountMinor + feeAmountMinor) / 100);
+        setPrice({
+          rate: p.rate,
+          baseMinor: Number(p.baseMinor),
+          feeMinor: Number(p.feeMinor),
+          totalMinor: Number(p.totalMinor),
+        });
       })
       .catch(() => {
-        if (!cancelled) setEstimatedSendAmount(null);
+        if (!cancelled) setPrice(null);
       })
       .finally(() => {
         if (!cancelled) setEstimating(false);
       });
-
     return () => {
       cancelled = true;
     };
-  }, [type, ngnAmount, selectedBundle, selectedCorridor, sendCurrency]);
+  }, [sendCurrency, targetNgnMinor, belowMinimum]);
 
-  // Figures out exactly what will be charged right now, using a fresh
-  // quote — called at the moment the user taps Pay so the PaymentIntent is
-  // created for a precise amount. bill.service.ts trusts this amount (it
-  // only re-derives its own fresh quote server-side to enforce a floor,
-  // not to overwrite what was actually charged).
+  // Exact amount to charge right now — fetched fresh when the user taps Pay.
   async function computeChargeAmount(): Promise<string | null> {
-    if (!selectedCorridor) return null;
-    const targetNgnAmountMinor =
-      type === "DATA" ? (selectedBundle ? Number(selectedBundle.amountNgnMinor) : null) : Number(ngnAmount) * 100;
-    if (!targetNgnAmountMinor || targetNgnAmountMinor <= 0) return null;
-
-    const quote = await api.getQuote(sendCurrency, "NGN", selectedCorridor.id);
-    const baseSendAmountMinor = Math.ceil(targetNgnAmountMinor / quote.appliedRate);
-    const feeAmountMinor =
-      Number(selectedCorridor.feeFlatMinor) + Math.floor((baseSendAmountMinor * selectedCorridor.feeBps) / 10_000);
-    return String(baseSendAmountMinor + feeAmountMinor);
+    if (!targetNgnMinor || targetNgnMinor <= 0 || belowMinimum) return null;
+    const p = await api.getBillPrice(sendCurrency, Math.round(targetNgnMinor));
+    return p.totalMinor;
   }
 
   async function startPayment() {
-    if (!selectedNetwork || !phoneNumber || !sendCurrency || !selectedCorridor) return;
+    if (!selectedNetwork || !phoneNumber || !sendCurrency) return;
     if (type === "DATA" && !selectedBundle) return;
     if (type === "AIRTIME" && !(Number(ngnAmount) > 0)) return;
+    if (belowMinimum) return;
     setError(null);
     setCreatingIntent(true);
     try {
@@ -263,7 +262,7 @@ export default function BillPaymentPanel() {
     setPhoneNumber("");
     setNgnAmount("1000");
     setSelectedBundle(null);
-    setEstimatedSendAmount(null);
+    setPrice(null);
     setSelectedCardId("new");
     setSavePaymentMethod(false);
     setClientSecret(null);
@@ -364,20 +363,57 @@ export default function BillPaymentPanel() {
             </div>
           </div>
         ) : (
-          <label>
-            How much airtime? (NGN)
-            <input type="number" min="50" step="50" value={ngnAmount} onChange={(e) => setNgnAmount(e.target.value)} />
-          </label>
+          <div>
+            <label>
+              How much airtime? (NGN)
+              <input type="number" min="2000" step="500" value={ngnAmount} onChange={(e) => setNgnAmount(e.target.value)} />
+            </label>
+            <div className="quick-amounts">
+              {QUICK_AMOUNTS.map((a) => (
+                <button
+                  type="button"
+                  key={a}
+                  className={Number(ngnAmount) === a ? "quick-amount quick-amount-selected" : "quick-amount"}
+                  onClick={() => setNgnAmount(String(a))}
+                >
+                  ₦{a.toLocaleString()}
+                </button>
+              ))}
+            </div>
+          </div>
         )}
 
-        {(type === "AIRTIME" ? Number(ngnAmount) > 0 : !!selectedBundle) && (
+        {belowMinimum && (
           <p className="hint">
-            {estimating
-              ? "Calculating cost…"
-              : estimatedSendAmount !== null
-              ? `≈ You'll pay ${estimatedSendAmount.toFixed(2)} ${sendCurrency}`
-              : null}
+            The minimum order is ₦2,000.{" "}
+            {type === "DATA" ? "Please choose a larger bundle." : "Please enter a larger amount."}
           </p>
+        )}
+
+        {estimating && <p className="hint">Calculating your price…</p>}
+        {price && !estimating && targetNgnMinor && (
+          <div className="price-breakdown">
+            <div className="price-row">
+              <span>
+                {type === "AIRTIME" ? "Airtime" : "Data bundle"} (₦{(targetNgnMinor / 100).toLocaleString()})
+              </span>
+              <span>{money(price.baseMinor, sendCurrency)}</span>
+            </div>
+            <div className="price-row price-row-muted">
+              <span>
+                Exchange rate: 1 {sendCurrency} = ₦{price.rate.toFixed(2)} (real market rate, no markup)
+              </span>
+              <span />
+            </div>
+            <div className="price-row">
+              <span>Service fee</span>
+              <span>{money(price.feeMinor, sendCurrency)}</span>
+            </div>
+            <div className="price-row price-total">
+              <span>You pay</span>
+              <span>{money(price.totalMinor, sendCurrency)}</span>
+            </div>
+          </div>
         )}
 
         {savedCards.length > 0 && !clientSecret && (
@@ -432,11 +468,13 @@ export default function BillPaymentPanel() {
               !phoneNumber ||
               !sendCurrency ||
               creatingIntent ||
+              belowMinimum ||
+              !price ||
               (type === "DATA" ? !selectedBundle : !(Number(ngnAmount) > 0))
             }
             onClick={startPayment}
           >
-            {creatingIntent ? "Preparing payment…" : "Pay"}
+            {creatingIntent ? "Preparing payment…" : price ? `Pay ${money(price.totalMinor, sendCurrency)}` : "Pay"}
           </button>
         )}
       </div>

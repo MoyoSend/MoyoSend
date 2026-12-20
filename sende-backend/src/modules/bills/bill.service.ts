@@ -1,7 +1,7 @@
 import { randomUUID } from "crypto";
 import { prisma } from "../../db/client";
 import { logger } from "../../utils/logger";
-import { createQuote } from "../fx/fx.service";
+import { priceBill, MIN_BILL_NGN_MINOR } from "./bills.pricing";
 import { encryptField } from "../../utils/crypto";
 import { getDataBundlePrice, payBill } from "./suppliers/registry";
 import { getOrCreateSystemAccount, getOrCreateUserWallet, postLedgerEntries } from "../ledger/ledger.service";
@@ -36,24 +36,12 @@ export async function createAndProcessBillPayment(input: CreateBillPaymentInput)
     return existing;
   }
 
-  // Borrow the FX margin + fee schedule already configured for this send
-  // currency's NG remittance corridor, rather than inventing a separate
-  // pricing model just for bills.
-  const corridor = await prisma.corridor.findFirst({
-    where: { sendCurrency: input.sendCurrency, receiveCountry: "NG" },
-  });
-  if (!corridor) {
-    throw new Error(`No NG corridor configured for ${input.sendCurrency} — can't price this bill payment`);
-  }
-
-  const quote = await createQuote(input.sendCurrency, "NGN", corridor.fxMarginBps);
-
-  // Both airtime and data are priced the same way: figure out the exact
-  // Naira amount being delivered first, then work backwards to what the
-  // sender is charged (base amount + fee) at today's rate. Airtime has no
-  // fixed catalog, so the caller specifies the Naira top-up amount
-  // directly; data bundles are fixed-price SKUs, so the price comes from
-  // Flutterwave's own catalog instead of trusting whatever the client sent.
+  // Figure out the exact Naira amount being delivered first, then price it
+  // with the dedicated bills pricing (mid-market rate + one disclosed
+  // service fee — see bills.pricing.ts). Airtime has no fixed catalog, so
+  // the caller specifies the Naira top-up amount directly; data bundles are
+  // fixed-price SKUs, so the price comes from the supplier's own catalog
+  // instead of trusting whatever the client sent.
   let ngnAmountMinor: bigint;
   if (input.type === "DATA") {
     const bundlePrice = await getDataBundlePrice(input.billerCode, input.itemCode);
@@ -76,9 +64,14 @@ export async function createAndProcessBillPayment(input: CreateBillPaymentInput)
   // good payment. We still compute today's minimum acceptable amount as a
   // floor, to reject a stale quote that would undercharge what's needed to
   // cover the NGN being delivered.
-  const baseSendAmountMinor = BigInt(Math.ceil(Number(ngnAmountMinor) / quote.appliedRate));
-  const feeAmountMinor = corridor.feeFlatMinor + (baseSendAmountMinor * BigInt(corridor.feeBps)) / 10_000n;
-  const minSendAmountMinor = baseSendAmountMinor + feeAmountMinor;
+  if (ngnAmountMinor < MIN_BILL_NGN_MINOR) {
+    throw new Error("The minimum order is ₦2,000");
+  }
+  const price = await priceBill(input.sendCurrency, ngnAmountMinor);
+  const feeAmountMinor = price.feeMinor;
+  // Allow 1% of slack for rate movement between the customer seeing the
+  // price and paying (the charge itself was locked at PaymentIntent time).
+  const minSendAmountMinor = (price.totalMinor * 99n) / 100n;
 
   if (input.sendAmountMinor < minSendAmountMinor) {
     throw new Error("This quote has expired. Please try again.");
@@ -104,7 +97,7 @@ export async function createAndProcessBillPayment(input: CreateBillPaymentInput)
       sendAmount: sendAmountMinor,
       sendCurrency: input.sendCurrency,
       ngnAmountMinor,
-      fxRateLocked: quote.appliedRate,
+      fxRateLocked: price.rate,
       feeAmount: feeAmountMinor,
       status: "CREATED",
       providerReference,

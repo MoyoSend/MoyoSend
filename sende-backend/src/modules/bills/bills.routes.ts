@@ -7,6 +7,7 @@ import { listNetworks, listDataBundles } from "./suppliers/registry";
 import { createAndProcessBillPayment } from "./bill.service";
 import { ComplianceHoldError } from "../transactions/transactions.service";
 import { requireFeature } from "../features/features";
+import { priceBill, MIN_BILL_NGN_MINOR } from "./bills.pricing";
 
 const createBillPaymentSchema = z
   .object({
@@ -38,6 +39,27 @@ export default async function billsRoutes(app: FastifyInstance) {
     const query = z.object({ billerCode: z.string().min(1) }).parse(req.query);
     const bundles = await listDataBundles(query.billerCode);
     return reply.send({ bundles });
+  });
+
+  // Exact price breakdown for an order, so the UI can show the customer
+  // precisely what they'll pay (rate, service fee, total) before they pay.
+  app.get("/bills/price", async (req, reply) => {
+    const query = z
+      .object({ sendCurrency: z.string().length(3), ngnAmountMinor: z.coerce.bigint().positive() })
+      .parse(req.query);
+    if (query.ngnAmountMinor < MIN_BILL_NGN_MINOR) {
+      return reply.badRequest("The minimum order is ₦2,000");
+    }
+    const price = await priceBill(query.sendCurrency, query.ngnAmountMinor);
+    return reply.send({
+      sendCurrency: price.sendCurrency,
+      ngnAmountMinor: price.ngnAmountMinor.toString(),
+      rate: price.rate,
+      baseMinor: price.baseMinor.toString(),
+      feeMinor: price.feeMinor.toString(),
+      totalMinor: price.totalMinor.toString(),
+      minNgnMinor: MIN_BILL_NGN_MINOR.toString(),
+    });
   });
 
   app.post(

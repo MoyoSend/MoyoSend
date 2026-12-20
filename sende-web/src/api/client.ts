@@ -271,6 +271,17 @@ export const api = {
   listBillNetworks: (type: "AIRTIME" | "DATA") =>
     request<{ networks: BillNetwork[] }>(`/bills/networks?type=${type}`),
 
+  getBillPrice: (sendCurrency: string, ngnAmountMinor: number) =>
+    request<{
+      sendCurrency: string;
+      ngnAmountMinor: string;
+      rate: number;
+      baseMinor: string;
+      feeMinor: string;
+      totalMinor: string;
+      minNgnMinor: string;
+    }>(`/bills/price?sendCurrency=${sendCurrency}&ngnAmountMinor=${ngnAmountMinor}`),
+
   listDataBundles: (billerCode: string) =>
     request<{ bundles: BillDataBundle[] }>(`/bills/data-bundles?billerCode=${encodeURIComponent(billerCode)}`),
 

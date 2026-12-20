@@ -987,3 +987,13 @@ h2 { font-size: 22px; font-weight: 800; color: var(--primary); letter-spacing: -
 .hub-waitlist { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 16px; padding: 14px; border: 1px solid #e3e6ea; border-radius: 12px; }
 .hub-waitlist p { flex-basis: 100%; margin: 0; }
 .hub-waitlist input { flex: 1; min-width: 200px; padding: 8px 10px; }
+
+/* Bills price breakdown */
+.quick-amounts { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
+.quick-amount { padding: 6px 12px; border: 1px solid #d5dae0; border-radius: 999px; background: #fff; cursor: pointer; font: inherit; }
+.quick-amount:hover { border-color: #0b8f6a; }
+.quick-amount-selected { border-color: #0b8f6a; background: #e7f4f0; color: #0b6b50; font-weight: 600; }
+.price-breakdown { border: 1px solid #e3e6ea; border-radius: 12px; padding: 12px 14px; background: #fafaf8; }
+.price-row { display: flex; justify-content: space-between; gap: 12px; padding: 4px 0; }
+.price-row-muted { color: #5b6573; font-size: 13px; }
+.price-total { border-top: 1px solid #e3e6ea; margin-top: 6px; padding-top: 8px; font-weight: 700; font-size: 17px; }
