@@ -6,7 +6,7 @@ import { encryptField } from "../../utils/crypto";
 import { getDataBundlePrice, payBill } from "./suppliers/registry";
 import { getOrCreateSystemAccount, getOrCreateUserWallet, postLedgerEntries } from "../ledger/ledger.service";
 import { runComplianceScreening, ComplianceHoldError } from "../transactions/transactions.service";
-import { verifyPaymentIntent } from "../payments/payment.service";
+import { verifyPaymentIntent, refundPaymentIntent } from "../payments/payment.service";
 interface CreateBillPaymentInput {
   idempotencyKey: string;
   userId: string;
@@ -230,6 +230,26 @@ export async function refundBillPayment(billPaymentId: string, reason: string) {
 
     await tx.billPayment.update({ where: { id: billPaymentId }, data: { status: "REFUNDED" } });
   });
+
+  // Return the money to the customer's card. The ledger reversal above only
+  // fixes our own books — without this the customer would stay charged.
+  // The idempotency key makes retries (e.g. a repeated webhook) safe: Stripe
+  // will never refund the same payment twice.
+  const bill = await prisma.billPayment.findUniqueOrThrow({ where: { id: billPaymentId } });
+  if (bill.paymentIntentId) {
+    try {
+      await refundPaymentIntent(bill.paymentIntentId, { billPaymentId, reason }, `refund_bill_${billPaymentId}`);
+      logger.info({ billPaymentId }, "bills.card_refunded");
+    } catch (err) {
+      // Don't throw: the order is already marked refunded internally. Flag it
+      // loudly so it gets refunded manually from the Stripe dashboard.
+      logger.error({ err, billPaymentId, paymentIntentId: bill.paymentIntentId }, "bills.card_refund_failed");
+      await prisma.billPayment.update({
+        where: { id: billPaymentId },
+        data: { failureReason: `${reason};CARD_REFUND_FAILED_REFUND_MANUALLY` },
+      });
+    }
+  }
 
   logger.info({ billPaymentId, reason }, "bills.refunded");
 }
