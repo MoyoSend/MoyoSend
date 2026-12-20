@@ -68,10 +68,10 @@ export default function SignUpPage() {
             <span className="auth-brand-mark">M</span>
             MoyoSend
           </div>
-          <h2 className="auth-brand-tagline">Join thousands sending money smarter.</h2>
+          <h2 className="auth-brand-tagline">Top up Nigeria from anywhere.</h2>
           <p className="auth-brand-subtext">
-            Real exchange rates, transparent fees, and a referral bonus when you and a friend both send
-            your first transfer.
+            Buy airtime and data and pay bills for family and friends. Clear prices, no hidden fees,
+            instant delivery.
           </p>
           <svg className="auth-brand-illustration" viewBox="0 0 320 220" fill="none" xmlns="http://www.w3.org/2000/svg">
             <circle cx="160" cy="110" r="88" stroke="rgba(255,255,255,0.22)" strokeWidth="1.5" />
@@ -86,12 +86,8 @@ export default function SignUpPage() {
         </div>
         <div className="auth-form-panel">
           <div className="auth-card">
-            <span className="badge badge-ok">No hidden fees — see your exact rate before you send</span>
+            <span className="badge badge-ok">No hidden fees — see your exact price before you pay</span>
             <h1>Create your MoyoSend account</h1>
-            <p className="muted">
-              We'll ask you to verify your identity next — that's required before you can send money, for
-              everyone's protection.
-            </p>
             {pendingUserId ? (
               <form onSubmit={onVerifyOtp}>
                 <p>
