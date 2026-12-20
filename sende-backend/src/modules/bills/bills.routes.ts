@@ -3,9 +3,10 @@ import { z } from "zod";
 import { prisma } from "../../db/client";
 import { requireAuth } from "../../middleware/auth";
 import { requireIdempotencyKey, getIdempotencyKey } from "../../middleware/idempotency";
-import { listNigeriaBillNetworks, listNigeriaDataBundles } from "../payout/payout.service";
+import { listNetworks, listDataBundles } from "./suppliers/registry";
 import { createAndProcessBillPayment } from "./bill.service";
 import { ComplianceHoldError } from "../transactions/transactions.service";
+import { requireFeature } from "../features/features";
 
 const createBillPaymentSchema = z
   .object({
@@ -29,19 +30,20 @@ export default async function billsRoutes(app: FastifyInstance) {
 
   app.get("/bills/networks", async (req, reply) => {
     const query = z.object({ type: z.enum(["AIRTIME", "DATA"]) }).parse(req.query);
-    const networks = await listNigeriaBillNetworks(query.type);
+    const networks = await listNetworks(query.type);
     return reply.send({ networks });
   });
 
   app.get("/bills/data-bundles", async (req, reply) => {
     const query = z.object({ billerCode: z.string().min(1) }).parse(req.query);
-    const bundles = await listNigeriaDataBundles(query.billerCode);
+    const bundles = await listDataBundles(query.billerCode);
     return reply.send({ bundles });
   });
 
   app.post(
     "/bills",
     {
+      onRequest: [requireFeature("bills")],
       preHandler: [requireIdempotencyKey],
       config: { rateLimit: { max: 20, timeWindow: "1 minute" } },
     },

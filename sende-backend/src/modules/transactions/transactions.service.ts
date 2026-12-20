@@ -3,6 +3,11 @@ import { logger } from "../../utils/logger";
 import { createQuote } from "../fx/fx.service";
 import { dispatchPayout } from "../payout/payout.service";
 import { verifyPaymentIntent, refundPaymentIntent } from "../payments/payment.service";
+import {
+  verifyOpenBankingPayment,
+  refundOpenBankingPayment,
+  getBillingRequest,
+} from "../payments/gocardless.service";
 import { sendTransferSentEmail, sendTransferCompletedEmail, sendTransferRefundedEmail } from "../email/email.service";
 import {
   getOrCreateSystemAccount,
@@ -37,6 +42,10 @@ interface CreateTransactionInput {
   corridorId: string;
   sendAmountMinor: bigint;
   paymentIntentId?: string;
+  // Set when the sender paid via GoCardless Pay by Bank instead of a
+  // Stripe card — mutually exclusive with paymentIntentId. See the
+  // verification branch below.
+  gocardlessBillingRequestId?: string;
   payFromWallet?: boolean;
 }
 
@@ -156,6 +165,7 @@ export async function createAndProcessTransaction(input: CreateTransactionInput)
       feeAmount: feeAmountMinor,
       status: "CREATED",
       quoteExpiresAt: quote.expiresAt,
+      fundingMethod: input.gocardlessBillingRequestId ? "OPEN_BANKING" : "CARD",
     },
   });
   await prisma.transactionStatusEvent.create({
@@ -195,6 +205,26 @@ export async function createAndProcessTransaction(input: CreateTransactionInput)
     await prisma.transaction.update({
       where: { id: transaction.id },
       data: { paymentIntentId: input.paymentIntentId },
+    });
+  } else if (input.gocardlessBillingRequestId) {
+    try {
+      await verifyOpenBankingPayment(input.gocardlessBillingRequestId, input.sendAmountMinor, corridor.sendCurrency);
+    } catch (err) {
+      await prisma.$transaction(async (tx) => {
+        await transitionStatus(
+          tx,
+          transaction.id,
+          "CREATED",
+          "FAILED",
+          "system",
+          err instanceof Error ? err.message : "payment_not_verified"
+        );
+      });
+      throw err;
+    }
+    await prisma.transaction.update({
+      where: { id: transaction.id },
+      data: { gocardlessBillingRequestId: input.gocardlessBillingRequestId },
     });
   } else {
     logger.warn(
@@ -476,6 +506,32 @@ export async function refundTransaction(transactionId: string, reason: string) {
       logger.error(
         { transactionId, paymentIntentId: current.paymentIntentId, err },
         "transactions.stripe_refund_failed"
+      );
+    }
+  } else if (current.gocardlessBillingRequestId) {
+    // Mirrors the Stripe branch above, but a Billing Request id isn't a
+    // Payment id — refunds go against the payment GoCardless created once
+    // the billing request was fulfilled, which we only know by asking.
+    try {
+      const billingRequest = await getBillingRequest(current.gocardlessBillingRequestId);
+      const paymentId = billingRequest.billing_requests.links?.payment;
+      if (!paymentId) {
+        throw new Error("Billing request has no linked payment to refund");
+      }
+      await refundOpenBankingPayment(
+        paymentId,
+        current.sendAmount,
+        { transactionId, reason },
+        `refund_${transactionId}`
+      );
+      logger.info(
+        { transactionId, gocardlessBillingRequestId: current.gocardlessBillingRequestId },
+        "transactions.gocardless_refund_issued"
+      );
+    } catch (err) {
+      logger.error(
+        { transactionId, gocardlessBillingRequestId: current.gocardlessBillingRequestId, err },
+        "transactions.gocardless_refund_failed"
       );
     }
   }

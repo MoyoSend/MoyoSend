@@ -246,6 +246,23 @@ export const api = {
 
   createSetupIntent: () => request<{ clientSecret: string }>("/payments/setup-intent", { method: "POST", body: {} }),
 
+  getConfig: () =>
+    request<{ features: { sendMoney: boolean; wallet: boolean; bills: boolean; esim: boolean } }>("/config"),
+
+  joinWaitlist: (email: string, feature: "SEND_MONEY" | "ESIM") =>
+    request<{ ok: boolean }>("/waitlist", { method: "POST", body: { email, feature } }),
+
+  getFundingMethods: () => request<{ card: boolean; openBanking: boolean }>("/payments/funding-methods"),
+
+  // Starts a GoCardless "Pay by Bank" collection — returns a URL the
+  // browser should be sent to so the payer can approve the payment with
+  // their own bank. Nothing is charged until that approval happens.
+  startOpenBankingPayment: (amountMinor: string, currency: string, transactionRef: string, returnUrl: string) =>
+    request<{ billingRequestId: string; authorisationUrl: string }>("/payments/open-banking/start", {
+      method: "POST",
+      body: { amountMinor, currency, transactionRef, returnUrl },
+    }),
+
   listPaymentMethods: () => request<{ cards: SavedCard[] }>("/payments/payment-methods"),
 
   deletePaymentMethod: (id: string) =>
@@ -393,6 +410,7 @@ export interface NewTransaction {
   corridorId: string;
   sendAmountMinor: string;
   paymentIntentId?: string;
+  gocardlessBillingRequestId?: string;
   payFromWallet?: boolean;
 }
 

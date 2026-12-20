@@ -38,6 +38,37 @@ const envSchema = z.object({
   STRIPE_SECRET_KEY: z.string().optional(),
   STRIPE_WEBHOOK_SECRET: z.string().optional(),
 
+  // GoCardless — second funding rail alongside Stripe, for UK Open Banking
+  // "Pay by Bank" payments (bank-to-bank via Faster Payments instead of a
+  // card network). Optional so the app boots without it; the "Bank
+  // transfer" funding option just stays unavailable in the UI until this
+  // is set. Sandbox and live use different hosts and access tokens — see
+  // gocardless.service.ts for how GOCARDLESS_ENVIRONMENT picks the host.
+  GOCARDLESS_ACCESS_TOKEN: z.string().optional(),
+  GOCARDLESS_WEBHOOK_SECRET: z.string().optional(),
+  GOCARDLESS_ENVIRONMENT: z.enum(["sandbox", "live"]).default("sandbox"),
+
+  // Bill suppliers (airtime/data). Order = preference; the first supplier
+  // that is configured and returns a catalogue wins. Flutterwave bills only
+  // work for merchants whose signup country is Nigeria, so VTpass is the
+  // fallback/alternative. VTpass uses different keys for GET (public) and
+  // POST (secret) calls.
+  BILLS_SUPPLIER_ORDER: z.string().default("vtpass,flutterwave"),
+  VTPASS_API_KEY: z.string().optional(),
+  VTPASS_PUBLIC_KEY: z.string().optional(),
+  VTPASS_SECRET_KEY: z.string().optional(),
+  VTPASS_ENVIRONMENT: z.enum(["sandbox", "live"]).default("sandbox"),
+
+  // Product feature flags. Money transfer and the stored-value wallet stay
+  // OFF until the licensing position is settled (FCA registration / agent
+  // arrangement); bills and eSIM are plain merchant sales and can run now.
+  // Flip a flag in Railway env vars to launch a module — no redeploy of
+  // code needed beyond the restart.
+  FEATURE_SEND_MONEY: z.enum(["true", "false"]).default("false"),
+  FEATURE_WALLET: z.enum(["true", "false"]).default("false"),
+  FEATURE_BILLS: z.enum(["true", "false"]).default("true"),
+  FEATURE_ESIM: z.enum(["true", "false"]).default("false"),
+
   // Resend — sends transactional emails (password reset for now, more
   // later). Optional so the app still boots without it; requests just get
   // logged instead of emailed.

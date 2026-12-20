@@ -67,6 +67,10 @@ export default function SendMoneyPanel({ recipients, onNeedRecipient, onSent, pr
   const [selectedCardId, setSelectedCardId] = useState<string>("new");
   const [savePaymentMethod, setSavePaymentMethod] = useState(false);
   const [confirmingSavedCard, setConfirmingSavedCard] = useState(false);
+  const [openBankingAvailable, setOpenBankingAvailable] = useState(false);
+  const [redirectingToBank, setRedirectingToBank] = useState(false);
+
+  const OPEN_BANKING_PENDING_KEY = "moyosend_pending_open_banking";
 
   useEffect(() => {
     if (prefill) onPrefillConsumed?.();
@@ -93,6 +97,51 @@ export default function SendMoneyPanel({ recipients, onNeedRecipient, onSent, pr
       .getWalletBalances()
       .then(({ balances }) => setWalletBalances(balances))
       .catch(() => {});
+    api
+      .getFundingMethods()
+      .then(({ openBanking }) => setOpenBankingAvailable(openBanking))
+      .catch(() => {});
+  }, []);
+
+  // Resume after the payer comes back from authorising a bank payment.
+  // GoCardless's own redirect happens as a full page navigation (there's
+  // no SPA-friendly way around leaving the app to approve in the bank's
+  // own site/app), so the in-memory state from before the redirect is
+  // gone — the pending transfer's details are recovered from localStorage
+  // instead, keyed against the billing request id we embedded in our own
+  // return URL.
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    if (params.get("ob") !== "1") return;
+
+    // Clean the query param either way so a refresh doesn't replay this.
+    const url = new URL(window.location.href);
+    url.searchParams.delete("ob");
+    window.history.replaceState({}, "", url.toString());
+
+    const pendingRaw = localStorage.getItem(OPEN_BANKING_PENDING_KEY);
+    if (!pendingRaw) return;
+    localStorage.removeItem(OPEN_BANKING_PENDING_KEY);
+
+    try {
+      const pending = JSON.parse(pendingRaw) as {
+        ref: string;
+        billingRequestId: string;
+        recipientId: string;
+        corridorId: string;
+        sendAmountMinor: string;
+      };
+      setTransactionRef(pending.ref);
+      setRedirectingToBank(false);
+      sendTransaction(pending.ref, undefined, false, undefined, pending.billingRequestId, {
+        recipientId: pending.recipientId,
+        corridorId: pending.corridorId,
+        sendAmountMinor: pending.sendAmountMinor,
+      });
+    } catch {
+      // Malformed/expired pending record — nothing to resume.
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   const sendOrigins = useMemo(() => {
@@ -151,6 +200,36 @@ export default function SendMoneyPanel({ recipients, onNeedRecipient, onSent, pr
         return;
       }
 
+      if (selectedCardId === "bank") {
+        setTransactionRef(ref);
+        // A fixed marker is enough — only one Open Banking payment can be
+        // in flight at a time, so on return we just read whatever's in
+        // localStorage rather than needing GoCardless to echo an id back.
+        const returnUrl = new URL(window.location.href);
+        returnUrl.search = "";
+        returnUrl.searchParams.set("ob", "1");
+
+        const { billingRequestId, authorisationUrl } = await api.startOpenBankingPayment(
+          sendAmountMinor,
+          sendCurrency,
+          ref,
+          returnUrl.toString()
+        );
+        localStorage.setItem(
+          OPEN_BANKING_PENDING_KEY,
+          JSON.stringify({
+            ref,
+            billingRequestId,
+            recipientId,
+            corridorId: selectedCorridor.id,
+            sendAmountMinor,
+          })
+        );
+        setRedirectingToBank(true);
+        window.location.href = authorisationUrl;
+        return;
+      }
+
       if (selectedCardId !== "new") {
         // Charging a saved card — the backend confirms it immediately, so
         // there's no card entry UI to show. We only need to step in if the
@@ -203,15 +282,31 @@ export default function SendMoneyPanel({ recipients, onNeedRecipient, onSent, pr
     ref: string,
     paymentIntentId: string | undefined,
     payFromWallet: boolean,
-    mfaCode?: string
+    mfaCode?: string,
+    gocardlessBillingRequestId?: string,
+    // Used only when resuming after a GoCardless bank-authorisation
+    // redirect: by then this is a freshly-mounted page, so recipientId/
+    // selectedCorridor state hasn't been reconstructed yet. Everything
+    // needed is instead passed in explicitly from the pending record we
+    // saved to localStorage before redirecting away.
+    override?: { recipientId: string; corridorId: string; sendAmountMinor: string }
   ) {
-    if (!selectedCorridor || !recipientId) return;
+    const effectiveRecipientId = override?.recipientId ?? recipientId;
+    const effectiveCorridorId = override?.corridorId ?? selectedCorridor?.id;
+    const effectiveSendAmountMinor = override?.sendAmountMinor ?? String(Math.round(Number(amount) * 100));
+    if (!effectiveCorridorId || !effectiveRecipientId) return;
     setError(null);
     setSending(true);
     try {
-      const sendAmountMinor = String(Math.round(Number(amount) * 100));
       const res = await api.createTransaction(
-        { recipientId, corridorId: selectedCorridor.id, sendAmountMinor, paymentIntentId, payFromWallet },
+        {
+          recipientId: effectiveRecipientId,
+          corridorId: effectiveCorridorId,
+          sendAmountMinor: effectiveSendAmountMinor,
+          paymentIntentId,
+          gocardlessBillingRequestId,
+          payFromWallet,
+        },
         ref,
         mfaCode
       );
@@ -226,7 +321,7 @@ export default function SendMoneyPanel({ recipients, onNeedRecipient, onSent, pr
         setSending(false);
         const code = window.prompt("Enter your 6-digit authenticator code to confirm this transfer:");
         if (code) {
-          await sendTransaction(ref, paymentIntentId, payFromWallet, code);
+          await sendTransaction(ref, paymentIntentId, payFromWallet, code, gocardlessBillingRequestId, override);
         } else {
           setError("Sending this amount requires a verification code.");
         }
@@ -375,7 +470,7 @@ export default function SendMoneyPanel({ recipients, onNeedRecipient, onSent, pr
           </select>
         </label>
 
-        {(savedCards.length > 0 || walletBalanceForCurrency) && !clientSecret && (
+        {(savedCards.length > 0 || walletBalanceForCurrency || openBankingAvailable) && !clientSecret && (
           <label>
             Pay with
             <select value={selectedCardId} onChange={(e) => setSelectedCardId(e.target.value)}>
@@ -391,8 +486,15 @@ export default function SendMoneyPanel({ recipients, onNeedRecipient, onSent, pr
                 </option>
               ))}
               <option value="new">Use a new card</option>
+              {openBankingAvailable && <option value="bank">Bank transfer (via your bank app)</option>}
             </select>
           </label>
+        )}
+
+        {selectedCardId === "bank" && !clientSecret && (
+          <p className="hint">
+            You'll be sent to your bank to approve this payment, then brought straight back here.
+          </p>
         )}
 
         {selectedCardId === "new" && !clientSecret && (
@@ -420,6 +522,10 @@ export default function SendMoneyPanel({ recipients, onNeedRecipient, onSent, pr
         ) : confirmingSavedCard ? (
           <button className="send-cta" disabled>
             Verifying your card…
+          </button>
+        ) : redirectingToBank ? (
+          <button className="send-cta" disabled>
+            Redirecting to your bank…
           </button>
         ) : sending ? (
           <button className="send-cta" disabled>

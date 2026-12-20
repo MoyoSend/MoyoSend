@@ -48,7 +48,14 @@ async function main() {
       maxSendMinor: 500_000n,
       feeFlatMinor: 0n,
       feeBps: 0,
-      fxMarginBps: 150,
+      // 150 (1.5%) didn't cover Stripe's card-processing cost (1.5-3.25% +
+      // 20p per UK/international card charge) — every card-funded transfer
+      // was running at a loss. 400 (4%) clears that cost with a real margin
+      // on top, as an interim number until a cheaper funding rail (Open
+      // Banking / Faster Payments) exists to let this come back down toward
+      // the ~0.5-2% competitors like LemFi/TapTap Send charge on top of
+      // their much cheaper bank-transfer funding.
+      fxMarginBps: 400,
       enabled: true,
       payoutProvider: "flutterwave",
     }))

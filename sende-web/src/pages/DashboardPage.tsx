@@ -13,7 +13,9 @@ import GetAppPanel from "../components/GetAppPanel";
 import ManageCardsPanel from "../components/ManageCardsPanel";
 import WalletPanel from "../components/WalletPanel";
 
-type Tab = "send" | "recipients" | "history" | "security" | "referrals" | "limits" | "bills" | "cards" | "wallet" | "app";
+import ProductHub from "../components/ProductHub";
+
+type Tab = "home" | "send" | "recipients" | "history" | "security" | "referrals" | "limits" | "bills" | "cards" | "wallet" | "app";
 
 function statusBadgeClass(status: string) {
   if (["PAID_OUT", "FUNDS_COLLECTED", "COMPLIANCE_SCREENED", "SENT_TO_PAYOUT"].includes(status)) return "status-badge-success";
@@ -23,7 +25,10 @@ function statusBadgeClass(status: string) {
 }
 export default function DashboardPage() {
   const { user, logout, newDeviceAlert, dismissNewDeviceAlert } = useAuth();
-  const [tab, setTab] = useState<Tab>("send");
+  const [tab, setTab] = useState<Tab>("home");
+  // Defaults are the conservative (licensing-safe) state, used until /config
+  // loads or if it fails: money transfer and wallet hidden, bills on.
+  const [features, setFeatures] = useState({ sendMoney: false, wallet: false, bills: true, esim: false });
   const [recipients, setRecipients] = useState<Recipient[]>([]);
   const [transactions, setTransactions] = useState<Transaction[]>([]);
   const [showAddRecipient, setShowAddRecipient] = useState(false);
@@ -65,6 +70,7 @@ export default function DashboardPage() {
   useEffect(() => {
     refreshRecipients();
     refreshTransactions();
+    api.getConfig().then((c) => setFeatures(c.features)).catch(() => {});
   }, []);
 
   return (
@@ -109,9 +115,14 @@ export default function DashboardPage() {
       )}
 
       <nav className="tabs">
-        <button className={tab === "send" ? "tab active" : "tab"} onClick={() => setTab("send")}>
-          Send money
+        <button className={tab === "home" ? "tab active" : "tab"} onClick={() => setTab("home")}>
+          Home
         </button>
+        {features.sendMoney && (
+          <button className={tab === "send" ? "tab active" : "tab"} onClick={() => setTab("send")}>
+            Send money
+          </button>
+        )}
         <button className={tab === "recipients" ? "tab active" : "tab"} onClick={() => setTab("recipients")}>
           Recipients
         </button>
@@ -133,9 +144,11 @@ export default function DashboardPage() {
         <button className={tab === "cards" ? "tab active" : "tab"} onClick={() => setTab("cards")}>
           Manage cards
         </button>
-        <button className={tab === "wallet" ? "tab active" : "tab"} onClick={() => setTab("wallet")}>
-          Wallet
-        </button>
+        {features.wallet && (
+          <button className={tab === "wallet" ? "tab active" : "tab"} onClick={() => setTab("wallet")}>
+            Wallet
+          </button>
+        )}
         <button className={tab === "app" ? "tab active" : "tab"} onClick={() => setTab("app")}>
           Get the app
         </button>
@@ -143,7 +156,16 @@ export default function DashboardPage() {
 
       <div className="dashboard-layout">
       <main className="dashboard-content">
-        {tab === "send" && (
+        {tab === "home" && (
+          <ProductHub
+            features={features}
+            userEmail={user?.email}
+            onOpenBills={() => setTab("bills")}
+            onOpenSend={() => setTab("send")}
+          />
+        )}
+
+        {tab === "send" && features.sendMoney && (
           <SendMoneyPanel
             recipients={recipients}
             onNeedRecipient={() => {
@@ -245,7 +267,7 @@ export default function DashboardPage() {
 
         {tab === "cards" && <ManageCardsPanel />}
 
-        {tab === "wallet" && <WalletPanel />}
+        {tab === "wallet" && features.wallet && <WalletPanel />}
 
         {tab === "app" && <GetAppPanel />}
 

@@ -9,8 +9,15 @@ import {
   listPaymentMethods,
   detachPaymentMethod,
 } from "./payment.service";
+import {
+  gocardlessEnabled,
+  createOpenBankingPaymentRequest,
+  createBillingRequestFlow,
+  verifyWebhookSignature,
+} from "./gocardless.service";
 import { prisma } from "../../db/client";
 import { logger } from "../../utils/logger";
+import { env } from "../../config/env";
 
 const createIntentSchema = z.object({
   amountMinor: z.coerce.bigint().positive(),
@@ -18,6 +25,15 @@ const createIntentSchema = z.object({
   transactionRef: z.string().min(1),
   paymentMethodId: z.string().optional(),
   savePaymentMethod: z.boolean().optional(),
+});
+
+const startOpenBankingSchema = z.object({
+  amountMinor: z.coerce.bigint().positive(),
+  currency: z.string().length(3),
+  transactionRef: z.string().min(1),
+  // Where the frontend wants the payer sent back to once they've approved
+  // (or abandoned) the payment in their bank's app/website.
+  returnUrl: z.string().url(),
 });
 
 export default async function paymentsRoutes(app: FastifyInstance) {
@@ -37,6 +53,35 @@ export default async function paymentsRoutes(app: FastifyInstance) {
       paymentIntentId: intent.id,
       status: intent.status,
     });
+  });
+
+  // Reports whether "Bank transfer" should even show up as a funding
+  // option in the UI — GoCardless isn't configured until the user sets
+  // GOCARDLESS_ACCESS_TOKEN, and there's no point offering a method that
+  // will just fail.
+  app.get("/payments/funding-methods", async (_req, reply) => {
+    return reply.send({ card: true, openBanking: gocardlessEnabled });
+  });
+
+  // Starts a GoCardless "Pay by Bank" collection: creates a Billing Request
+  // for this exact amount, wraps it in a hosted flow, and hands back the
+  // URL the frontend should send the payer to. Nothing is charged yet —
+  // that only happens once the payer authorises it with their own bank.
+  app.post("/payments/open-banking/start", { preHandler: [requireAuth] }, async (req, reply) => {
+    if (!gocardlessEnabled) {
+      return reply.badRequest("Bank transfer is not available right now");
+    }
+    const body = startOpenBankingSchema.parse(req.body);
+
+    const { billingRequestId } = await createOpenBankingPaymentRequest(
+      body.amountMinor,
+      body.currency,
+      `MoyoSend transfer ${body.transactionRef}`,
+      { userId: req.user.sub, transactionRef: body.transactionRef }
+    );
+    const { authorisationUrl } = await createBillingRequestFlow(billingRequestId, body.returnUrl);
+
+    return reply.send({ billingRequestId, authorisationUrl });
   });
 
   app.post("/payments/setup-intent", { preHandler: [requireAuth] }, async (req, reply) => {
@@ -94,6 +139,52 @@ export default async function paymentsRoutes(app: FastifyInstance) {
       logger.info({ type: event.type }, "payments.stripe.webhook_received");
       // Event handling (payment_intent.succeeded / payment_failed) comes
       // in the next step, once we've confirmed this endpoint is reachable.
+
+      return reply.send({ received: true });
+    });
+  });
+
+  // GoCardless also signs its raw request body, using HMAC-SHA256 in a
+  // Webhook-Signature header rather than Stripe's scheme — same reason for
+  // scoping a buffer parser to just this route.
+  app.register(async function gocardlessWebhookScope(instance) {
+    instance.addContentTypeParser("application/json", { parseAs: "buffer" }, (_req, body, done) => {
+      done(null, body);
+    });
+
+    instance.post("/webhooks/gocardless", async (req, reply) => {
+      const signature = req.headers["webhook-signature"];
+      if (typeof signature !== "string") {
+        return reply.unauthorized("Missing GoCardless signature");
+      }
+      if (!env.GOCARDLESS_WEBHOOK_SECRET) {
+        logger.warn("payments.gocardless.webhook_not_configured");
+        return reply.unauthorized("GoCardless webhook is not configured");
+      }
+
+      let valid: boolean;
+      try {
+        valid = verifyWebhookSignature(req.body as Buffer, signature);
+      } catch (err) {
+        logger.warn({ err }, "payments.gocardless.invalid_webhook_signature");
+        return reply.unauthorized("Invalid GoCardless signature");
+      }
+      if (!valid) {
+        return reply.unauthorized("Invalid GoCardless signature");
+      }
+
+      // As with the Stripe webhook above, transaction confirmation
+      // currently happens synchronously via verifyOpenBankingPayment when
+      // the frontend calls back in — this endpoint exists for
+      // observability/future event-driven handling, not as the source of
+      // truth yet.
+      let events: unknown;
+      try {
+        events = JSON.parse((req.body as Buffer).toString("utf8"))?.events;
+      } catch {
+        events = undefined;
+      }
+      logger.info({ events }, "payments.gocardless.webhook_received");
 
       return reply.send({ received: true });
     });

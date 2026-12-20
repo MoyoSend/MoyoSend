@@ -3,7 +3,7 @@ import { prisma } from "../../db/client";
 import { logger } from "../../utils/logger";
 import { createQuote } from "../fx/fx.service";
 import { encryptField } from "../../utils/crypto";
-import { sendBillPayment, getDataBundlePrice } from "../payout/payout.service";
+import { getDataBundlePrice, payBill } from "./suppliers/registry";
 import { getOrCreateSystemAccount, getOrCreateUserWallet, postLedgerEntries } from "../ledger/ledger.service";
 import { runComplianceScreening, ComplianceHoldError } from "../transactions/transactions.service";
 import { verifyPaymentIntent } from "../payments/payment.service";
@@ -173,8 +173,8 @@ export async function createAndProcessBillPayment(input: CreateBillPaymentInput)
   });
 
   // --- Dispatch to Flutterwave Bills ---
-  const result = await sendBillPayment({
-    billerCode: input.billerCode,
+  const result = await payBill(input.billerCode, {
+    type: input.type,
     itemCode: input.itemCode,
     phoneNumber: input.phoneNumber,
     amountNgnMinor: ngnAmountMinor,
@@ -187,6 +187,8 @@ export async function createAndProcessBillPayment(input: CreateBillPaymentInput)
 
   if (result.status === "ACCEPTED") {
     await prisma.billPayment.update({ where: { id: billPayment.id }, data: { status: "SENT_TO_PROVIDER" } });
+    // Some suppliers (VTpass) confirm delivery synchronously.
+    if (result.delivered) await confirmBillPayment(billPayment.id);
   } else {
     await refundBillPayment(billPayment.id, result.reason ?? "provider_rejected");
   }

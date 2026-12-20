@@ -191,6 +191,16 @@ enum TransactionStatus {
   REJECTED
 }
 
+// Which rail actually collected the sender's money for a transaction. CARD
+// goes through Stripe; OPEN_BANKING goes through GoCardless Pay by Bank
+// (bank-to-bank via Faster Payments) — see gocardless.service.ts. Kept as
+// its own enum (rather than reusing TransactionStatus) because this is a
+// payment-method dimension, not a lifecycle state.
+enum FundingMethod {
+  CARD
+  OPEN_BANKING
+}
+
 model Transaction {
   id                String            @id @default(uuid())
   idempotencyKey    String            @unique
@@ -210,6 +220,8 @@ model Transaction {
   quoteExpiresAt    DateTime?
   payoutReference   String? // reference id from the payout aggregator
   paymentIntentId   String?           @unique // Stripe PaymentIntent id backing this transaction's real charge (web sends only, for now)
+  fundingMethod     FundingMethod     @default(CARD) // which rail collected this transaction's payment
+  gocardlessBillingRequestId String?  @unique // GoCardless Billing Request id backing an OPEN_BANKING-funded transaction
   failureReason     String?
   createdAt         DateTime          @default(now())
   updatedAt         DateTime          @updatedAt
@@ -416,6 +428,18 @@ model BillPayment {
 
   @@index([userId])
   @@index([status])
+}
+
+// ---- Waitlist for modules that aren't live yet (e.g. money transfer while
+// licensing is pending). One row per email per feature. ----
+
+model WaitlistEntry {
+  id        String   @id @default(uuid())
+  email     String
+  feature   String // "SEND_MONEY" | "ESIM" | ...
+  createdAt DateTime @default(now())
+
+  @@unique([email, feature])
 }
 
 // ---- Limit increase requests (reuses the KYC vendor's document-collection

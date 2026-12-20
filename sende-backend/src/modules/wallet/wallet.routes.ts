@@ -5,6 +5,7 @@ import { createPaymentIntent } from "../payments/payment.service";
 import { getOrCreateStripeCustomer } from "../payments/payment.service";
 import { createAndProcessWalletTopUp, listWalletBalances } from "./wallet.service";
 import { prisma } from "../../db/client";
+import { requireFeature } from "../features/features";
 
 const createTopUpIntentSchema = z.object({
   amountMinor: z.coerce.bigint().positive(),
@@ -20,6 +21,9 @@ const confirmTopUpSchema = z.object({
 });
 
 export default async function walletRoutes(app: FastifyInstance) {
+  // Stored-value wallet is off until licensing is settled — see features.ts.
+  app.addHook("onRequest", requireFeature("wallet"));
+
   // Step 1: start a top-up — creates a Stripe PaymentIntent the frontend
   // uses to collect card details, same two-step pattern as
   // /payments/create-intent.

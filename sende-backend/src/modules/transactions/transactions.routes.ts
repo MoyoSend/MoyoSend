@@ -11,6 +11,7 @@ import {
   DAILY_VELOCITY_LIMIT_MINOR,
 } from "./transactions.service";
 import { PaymentNotVerifiedError } from "../payments/payment.service";
+import { requireFeature } from "../features/features";
 
 const quoteSchema = z.object({
   sendCurrency: z.string().length(3),
@@ -23,6 +24,7 @@ const createTransactionSchema = z.object({
   corridorId: z.string().uuid(),
   sendAmountMinor: z.coerce.bigint().positive(),
   paymentIntentId: z.string().min(1).optional(),
+  gocardlessBillingRequestId: z.string().min(1).optional(),
   payFromWallet: z.boolean().optional(),
 });
 
@@ -41,6 +43,8 @@ export default async function transactionsRoutes(app: FastifyInstance) {
   app.post(
     "/transactions",
     {
+      // Money transfer is gated behind FEATURE_SEND_MONEY (licensing).
+      onRequest: [requireFeature("sendMoney")],
       preHandler: [requireIdempotencyKey, requireStepUpForRisk],
       config: { rateLimit: { max: 20, timeWindow: "1 minute" } },
     },
@@ -56,6 +60,7 @@ export default async function transactionsRoutes(app: FastifyInstance) {
           corridorId: body.corridorId,
           sendAmountMinor: body.sendAmountMinor,
           paymentIntentId: body.paymentIntentId,
+          gocardlessBillingRequestId: body.gocardlessBillingRequestId,
           payFromWallet: body.payFromWallet,
         });
         return reply.code(201).send({ transaction });
