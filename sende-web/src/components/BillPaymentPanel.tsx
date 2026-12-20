@@ -45,7 +45,8 @@ export default function BillPaymentPanel() {
   const [loadingBundles, setLoadingBundles] = useState(false);
   const [selectedBundle, setSelectedBundle] = useState<BillDataBundle | null>(null);
   const [phoneNumber, setPhoneNumber] = useState("");
-  const [ngnAmount, setNgnAmount] = useState("1000");
+  const [numberConfirmed, setNumberConfirmed] = useState(false);
+  const [ngnAmount, setNgnAmount] = useState("2000");
   const [price, setPrice] = useState<{
     rate: number;
     baseMinor: number;
@@ -260,7 +261,8 @@ export default function BillPaymentPanel() {
     setResult(null);
     setError(null);
     setPhoneNumber("");
-    setNgnAmount("1000");
+    setNumberConfirmed(false);
+    setNgnAmount("2000");
     setSelectedBundle(null);
     setPrice(null);
     setSelectedCardId("new");
@@ -334,9 +336,16 @@ export default function BillPaymentPanel() {
             type="tel"
             placeholder="e.g. 08012345678"
             value={phoneNumber}
-            onChange={(e) => setPhoneNumber(e.target.value)}
+            onChange={(e) => {
+              setPhoneNumber(e.target.value);
+              setNumberConfirmed(false);
+            }}
           />
         </label>
+        <p className="number-warning">
+          Double-check this number. Airtime and data sent to the wrong number cannot be recovered or refunded. If the
+          network fails to deliver, you are refunded automatically.
+        </p>
 
         {type === "DATA" ? (
           <div className="bundle-picker">
@@ -416,6 +425,16 @@ export default function BillPaymentPanel() {
           </div>
         )}
 
+        {price && (
+          <label className="checkbox-label number-confirm">
+            <input type="checkbox" checked={numberConfirmed} onChange={(e) => setNumberConfirmed(e.target.checked)} />
+            <span>
+              I have checked that <strong>{phoneNumber || "the number"}</strong> is correct and I understand there is no
+              refund for a wrong number.
+            </span>
+          </label>
+        )}
+
         {savedCards.length > 0 && !clientSecret && (
           <label>
             Pay with
@@ -470,6 +489,7 @@ export default function BillPaymentPanel() {
               creatingIntent ||
               belowMinimum ||
               !price ||
+              !numberConfirmed ||
               (type === "DATA" ? !selectedBundle : !(Number(ngnAmount) > 0))
             }
             onClick={startPayment}
