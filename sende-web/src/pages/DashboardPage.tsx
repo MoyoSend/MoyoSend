@@ -323,7 +323,7 @@ export default function DashboardPage() {
         <div className="side-card side-card-trust">
           <h3>Bank-level security</h3>
           <p className="muted">
-            Your transfers are protected by encryption, fraud monitoring, and step-up
+            Your payments are protected by encryption, fraud monitoring, and step-up
             verification on large or unusual transactions.
           </p>
         </div>
@@ -331,7 +331,7 @@ export default function DashboardPage() {
         <div className="side-card side-card-referral">
           <h3>Give $10, get $10</h3>
           <p className="muted">
-            Invite friends and family to MoyoSend. You both get a bonus on their first transfer.
+            Invite friends and family to MoyoSend. You both get a bonus on their first order.
           </p>
           <button className="side-cta" onClick={() => setTab("referrals")}>
             Invite now
@@ -341,7 +341,7 @@ export default function DashboardPage() {
         <div className="side-card side-card-app">
           <h3>Take MoyoSend with you</h3>
           <p className="muted">
-            Send money on the go with our mobile app. Available for iOS and Android.
+            Top up airtime and pay bills on the go with our mobile app. Available for iOS and Android.
           </p>
           <button className="side-cta side-cta-outline" onClick={() => setTab("app")}>
             Get the app
