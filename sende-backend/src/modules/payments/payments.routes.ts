@@ -150,19 +150,30 @@ export default async function paymentsRoutes(app: FastifyInstance) {
   // body is never trusted: we only take the request id from it and ask VTpass
   // directly (requery) what really happened before confirming or refunding.
   // VTpass expects {"response":"success"} back.
-  app.post("/webhooks/vtpass", async (req, reply) => {
-    const body = (req.body ?? {}) as { data?: { requestId?: string } };
-    const requestId = body.data?.requestId;
-    if (requestId) {
-      try {
-        const bill = await prisma.billPayment.findUnique({ where: { providerTxRef: requestId } });
-        if (bill) await reconcileVtpassBill(bill.id);
-      } catch (err) {
-        // The background reconciler will pick it up.
-        logger.error({ err, requestId }, "payments.vtpass.webhook_failed");
+  app.register(async function vtpassWebhookScope(instance) {
+    // VTpass doesn't always send application/json (it returned 415 before),
+    // so accept any content type as raw text and pull the request id out of it.
+    instance.addContentTypeParser("*", { parseAs: "string" }, (_req, body, done) => done(null, body));
+    instance.addContentTypeParser("application/json", { parseAs: "string" }, (_req, body, done) =>
+      done(null, body)
+    );
+
+    instance.post("/webhooks/vtpass", async (req, reply) => {
+      const raw = typeof req.body === "string" ? req.body : JSON.stringify(req.body ?? {});
+      // Our request ids are 12 date digits + 32 hex characters.
+      const requestId = raw.match(/\d{12}[0-9a-f]{32}/)?.[0];
+      logger.info({ hasRequestId: Boolean(requestId) }, "payments.vtpass.webhook_received");
+      if (requestId) {
+        try {
+          const bill = await prisma.billPayment.findUnique({ where: { providerTxRef: requestId } });
+          if (bill) await reconcileVtpassBill(bill.id);
+        } catch (err) {
+          // The background reconciler will pick it up.
+          logger.error({ err, requestId }, "payments.vtpass.webhook_failed");
+        }
       }
-    }
-    return reply.send({ response: "success" });
+      return reply.send({ response: "success" });
+    });
   });
 
   // Paystack signs the raw body with HMAC-SHA512 (x-paystack-signature).
