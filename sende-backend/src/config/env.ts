@@ -64,6 +64,9 @@ const envSchema = z.object({
   // set, the naira checkout stays hidden in the UI. The same secret key
   // signs inbound webhooks (HMAC-SHA512 in the x-paystack-signature header).
   PAYSTACK_SECRET_KEY: z.string().optional(),
+  // Optional: the separate "webhook signing secret" (whsec_...) some Paystack
+  // dashboards show under Developers → API configuration.
+  PAYSTACK_WEBHOOK_SECRET: z.string().optional(),
 
   // Product feature flags. Money transfer and the stored-value wallet stay
   // OFF until the licensing position is settled (FCA registration / agent

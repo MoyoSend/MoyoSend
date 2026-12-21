@@ -68,9 +68,15 @@ export async function refundTransaction(reference: string, reason: string): Prom
   });
 }
 
-/** Paystack signs the raw body with HMAC-SHA512 using the secret key. */
+/**
+ * Paystack signs the raw body with HMAC-SHA512. Classic accounts sign with the
+ * secret key; newer dashboards show a separate "webhook signing secret"
+ * (whsec_...). Accept either, so it works whichever your account uses.
+ */
 export function verifyPaystackSignature(rawBody: Buffer, signature: string): boolean {
-  if (!env.PAYSTACK_SECRET_KEY) return false;
-  const expected = crypto.createHmac("sha512", env.PAYSTACK_SECRET_KEY).update(rawBody).digest("hex");
-  return timingSafeEqual(expected, signature);
+  const secrets = [env.PAYSTACK_SECRET_KEY, env.PAYSTACK_WEBHOOK_SECRET].filter((s): s is string => Boolean(s));
+  return secrets.some((secret) => {
+    const expected = crypto.createHmac("sha512", secret).update(rawBody).digest("hex");
+    return timingSafeEqual(expected, signature);
+  });
 }
