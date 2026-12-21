@@ -42,6 +42,28 @@ function lagosPrefix(): string {
   return `${get("year")}${get("month")}${get("day")}${get("hour")}${get("minute")}`;
 }
 
+/**
+ * Ask VTpass for the current state of an order by our request id. Used when
+ * an order was accepted as "pending", from the VTpass webhook (so we never
+ * trust the webhook body alone), and by the background reconciler.
+ */
+export async function requeryVtpass(requestId: string): Promise<"delivered" | "failed" | "pending"> {
+  const res = await fetch(`${BASE_URL}/requery`, {
+    method: "POST",
+    headers: postHeaders(),
+    body: JSON.stringify({ request_id: requestId }),
+  });
+  const json = (await res.json().catch(() => ({}))) as {
+    code?: string;
+    content?: { transactions?: { status?: string } };
+  };
+  const status = json.content?.transactions?.status;
+  logger.info({ requestId, code: json.code, status }, "bills.vtpass.requery");
+  if (status === "delivered") return "delivered";
+  if (status === "failed" || status === "reversed") return "failed";
+  return "pending"; // pending, initiated, processing, or an unclear answer
+}
+
 interface VariationsResponse {
   content?: {
     varations?: { variation_code: string; name: string; variation_amount: string }[];
@@ -117,7 +139,9 @@ export const vtpassSupplier: BillSupplier = {
     };
 
     const txStatus = json.content?.transactions?.status;
-    const providerTxRef = json.content?.transactions?.transactionId ?? requestId;
+    // Always keep OUR request id as the reference: it is what VTpass's
+    // requery endpoint and its webhook ("requestId") are keyed on.
+    const providerTxRef = requestId;
 
     // "000" = request processed. Inner status says whether it was delivered.
     if (!res.ok || json.code !== "000" || txStatus === "failed") {

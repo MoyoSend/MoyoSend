@@ -1,5 +1,6 @@
 import { buildApp } from "./app";
 import { env } from "./config/env";
+import { startBillsReconciler } from "./modules/bills/bills.reconciler";
 
 async function main() {
   const app = await buildApp();
@@ -10,6 +11,8 @@ async function main() {
     app.log.error(err, "Failed to start server");
     process.exit(1);
   }
+
+  startBillsReconciler();
 
   const shutdown = async (signal: string) => {
     app.log.info({ signal }, "Shutting down");

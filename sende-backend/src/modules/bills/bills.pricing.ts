@@ -1,4 +1,5 @@
 import { createQuote } from "../fx/fx.service";
+import { env } from "../../config/env";
 
 /**
  * Bills pricing — deliberately simple and fully disclosed to the customer:
@@ -42,8 +43,11 @@ export interface BillPrice {
 // confirmed on their official pricing pages.
 export const MIN_BILL_NGN_LOCAL_MINOR = 10_000n; // ₦100
 export const MAX_DAILY_NGN_LOCAL_MINOR = 50_000_000n; // ₦500,000 per user per 24h
-const NGN_FLAT_FEE_MINOR = 5_000n; // ₦50
-const NGN_FEE_BPS = 100n; // 1.00%
+// Fee is set from Railway variables so it can be changed without a code
+// deploy: BILLS_NGN_FEE_FLAT_NAIRA (default 50) and BILLS_NGN_FEE_BPS
+// (default 100 = 1.00%). Set both to 0 for no visible fee.
+const NGN_FLAT_FEE_MINOR = BigInt(env.BILLS_NGN_FEE_FLAT_NAIRA) * 100n;
+const NGN_FEE_BPS = BigInt(env.BILLS_NGN_FEE_BPS);
 
 export interface NgnBillPrice {
   ngnAmountMinor: bigint;

@@ -10,6 +10,7 @@ import {
   MAX_DAILY_NGN_LOCAL_MINOR,
 } from "./bills.pricing";
 import { initializeTransaction, verifyTransaction, refundTransaction } from "../payments/paystack.service";
+import { requeryVtpass } from "./suppliers/vtpass.supplier";
 import { encryptField, decryptField } from "../../utils/crypto";
 import { getDataBundlePrice, payBill } from "./suppliers/registry";
 import { getOrCreateSystemAccount, getOrCreateUserWallet, postLedgerEntries } from "../ledger/ledger.service";
@@ -388,6 +389,22 @@ export async function completePaystackBill(paystackReference: string) {
     reference: bill.providerReference ?? bill.id,
   });
 
+  return prisma.billPayment.findUniqueOrThrow({ where: { id: bill.id } });
+}
+
+/**
+ * Settle an order that VTpass accepted but hadn't finished ("pending"): ask
+ * VTpass for the real outcome, then confirm delivery or refund. Safe to call
+ * repeatedly — it only acts on orders still waiting at the supplier.
+ */
+export async function reconcileVtpassBill(billPaymentId: string) {
+  const bill = await prisma.billPayment.findUnique({ where: { id: billPaymentId } });
+  if (!bill || bill.status !== "SENT_TO_PROVIDER") return bill;
+  if (!bill.billerCode.startsWith("vtpass:") || !bill.providerTxRef) return bill;
+
+  const outcome = await requeryVtpass(bill.providerTxRef);
+  if (outcome === "delivered") await confirmBillPayment(bill.id);
+  else if (outcome === "failed") await refundBillPayment(bill.id, "provider_failed");
   return prisma.billPayment.findUniqueOrThrow({ where: { id: bill.id } });
 }
 

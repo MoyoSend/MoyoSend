@@ -68,6 +68,10 @@ const envSchema = z.object({
   // dashboards show under Developers → API configuration.
   PAYSTACK_WEBHOOK_SECRET: z.string().optional(),
 
+  // Service fee for customers paying in naira inside Nigeria.
+  BILLS_NGN_FEE_FLAT_NAIRA: z.coerce.number().int().min(0).default(50),
+  BILLS_NGN_FEE_BPS: z.coerce.number().int().min(0).max(1000).default(100),
+
   // Product feature flags. Money transfer and the stored-value wallet stay
   // OFF until the licensing position is settled (FCA registration / agent
   // arrangement); bills and eSIM are plain merchant sales and can run now.

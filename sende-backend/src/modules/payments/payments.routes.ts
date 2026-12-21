@@ -16,7 +16,7 @@ import {
   verifyWebhookSignature,
 } from "./gocardless.service";
 import { verifyPaystackSignature } from "./paystack.service";
-import { completePaystackBill } from "../bills/bill.service";
+import { completePaystackBill, reconcileVtpassBill } from "../bills/bill.service";
 import { prisma } from "../../db/client";
 import { logger } from "../../utils/logger";
 import { env } from "../../config/env";
@@ -144,6 +144,25 @@ export default async function paymentsRoutes(app: FastifyInstance) {
 
       return reply.send({ received: true });
     });
+  });
+
+  // VTpass "transaction-update" webhook. VTpass doesn't sign these, so the
+  // body is never trusted: we only take the request id from it and ask VTpass
+  // directly (requery) what really happened before confirming or refunding.
+  // VTpass expects {"response":"success"} back.
+  app.post("/webhooks/vtpass", async (req, reply) => {
+    const body = (req.body ?? {}) as { data?: { requestId?: string } };
+    const requestId = body.data?.requestId;
+    if (requestId) {
+      try {
+        const bill = await prisma.billPayment.findUnique({ where: { providerTxRef: requestId } });
+        if (bill) await reconcileVtpassBill(bill.id);
+      } catch (err) {
+        // The background reconciler will pick it up.
+        logger.error({ err, requestId }, "payments.vtpass.webhook_failed");
+      }
+    }
+    return reply.send({ response: "success" });
   });
 
   // Paystack signs the raw body with HMAC-SHA512 (x-paystack-signature).
