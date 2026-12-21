@@ -196,13 +196,26 @@ async function dispatchBill(p: {
   ngnAmountMinor: bigint;
   reference: string;
 }) {
-  const result = await payBill(p.billerCode, {
-    type: p.type,
-    itemCode: p.itemCode,
-    phoneNumber: p.phoneNumber,
-    amountNgnMinor: p.ngnAmountMinor,
-    reference: p.reference,
-  });
+  let result: Awaited<ReturnType<typeof payBill>>;
+  try {
+    result = await payBill(p.billerCode, {
+      type: p.type,
+      itemCode: p.itemCode,
+      phoneNumber: p.phoneNumber,
+      amountNgnMinor: p.ngnAmountMinor,
+      reference: p.reference,
+    });
+  } catch (err) {
+    // Unknown outcome (e.g. network timeout): the supplier may or may not
+    // have delivered, so don't auto-refund (risk of double loss). Flag it
+    // for a manual check instead of leaving it silently stuck.
+    logger.error({ err, billPaymentId: p.billPaymentId }, "bills.dispatch_error");
+    await prisma.billPayment.update({
+      where: { id: p.billPaymentId },
+      data: { failureReason: "SUPPLIER_ERROR_CHECK_MANUALLY" },
+    });
+    return;
+  }
 
   if (result.providerTxRef) {
     await prisma.billPayment.update({ where: { id: p.billPaymentId }, data: { providerTxRef: result.providerTxRef } });

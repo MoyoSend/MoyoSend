@@ -107,22 +107,41 @@ export default function BillPaymentPanel() {
       /* ignore */
     }
     window.history.replaceState({}, "", "/dashboard?tab=bills");
-    api
-      .verifyBillPayment(id)
-      .then(({ billPayment }) => {
-        if (["SENT_TO_PROVIDER", "SUCCESSFUL"].includes(billPayment.status)) {
+    // The order can be mid-flight (the Paystack webhook may be delivering it
+    // at this very moment), so re-check a few times before giving up.
+    const orderId = id;
+    let cancelled = false;
+    async function check(attempt: number) {
+      try {
+        const { billPayment } = await api.verifyBillPayment(orderId);
+        if (cancelled) return;
+        const s = billPayment.status;
+        if (["SENT_TO_PROVIDER", "SUCCESSFUL"].includes(s)) {
           setReturnMessage("Payment received. Your order is on its way — check the history below for status.");
           setResult("success");
-        } else if (billPayment.status === "REFUNDED") {
+        } else if (s === "REFUNDED") {
           setReturnMessage("The network couldn't deliver this order, so your payment has been refunded.");
           setResult("success");
-        } else if (billPayment.status === "CREATED") {
-          setError("We haven't received your payment yet. If you were charged, it will update here shortly.");
+        } else if (["CREATED", "FUNDS_COLLECTED"].includes(s)) {
+          if (attempt < 8) {
+            setTimeout(() => check(attempt + 1), 2000);
+          } else if (s === "CREATED") {
+            setError("We haven't received your payment yet. If you were charged, it will update here shortly.");
+          } else {
+            setReturnMessage("Payment received. We're still processing your order — check the history below for status.");
+            setResult("success");
+          }
         } else {
           setError("Something went wrong with this order. If you were charged, contact support and we'll fix it.");
         }
-      })
-      .catch(() => setError("Couldn't confirm your payment. If you were charged, it will update shortly."));
+      } catch {
+        if (!cancelled) setError("Couldn't confirm your payment. If you were charged, it will update shortly.");
+      }
+    }
+    check(0);
+    return () => {
+      cancelled = true;
+    };
   }, []);
 
   useEffect(() => {
