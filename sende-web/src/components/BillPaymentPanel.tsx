@@ -82,7 +82,7 @@ export default function BillPaymentPanel({ initialType = "AIRTIME" }: { initialT
   const [returnMessage, setReturnMessage] = useState<string | null>(null);
 
   const isNgn = sendCurrency === "NGN";
-  const minNgnMinor = isNgn ? (type === "ELECTRICITY" ? 100_000 : MIN_NGN_LOCAL_MINOR) : MIN_NGN_MINOR;
+  const minNgnMinor = isNgn ? (type === "ELECTRICITY" ? 200_000 : MIN_NGN_LOCAL_MINOR) : MIN_NGN_MINOR;
 
   useEffect(() => {
     Promise.all([
