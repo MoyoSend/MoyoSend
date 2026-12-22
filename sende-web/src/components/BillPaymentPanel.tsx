@@ -535,10 +535,12 @@ export default function BillPaymentPanel() {
                 <span />
               </div>
             )}
-            <div className="price-row">
-              <span>Service fee</span>
-              <span>{money(price.feeMinor, sendCurrency)}</span>
-            </div>
+            {price.feeMinor > 0 && (
+              <div className="price-row">
+                <span>Service fee</span>
+                <span>{money(price.feeMinor, sendCurrency)}</span>
+              </div>
+            )}
             <div className="price-row price-total">
               <span>You pay</span>
               <span>{money(price.totalMinor, sendCurrency)}</span>
