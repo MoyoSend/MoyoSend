@@ -46,6 +46,7 @@ export default function BillPaymentPanel({ initialType = "AIRTIME" }: { initialT
   const [corridorsLoaded, setCorridorsLoaded] = useState(false);
   const [sendCurrency, setSendCurrency] = useState("");
   const [type, setType] = useState<BillKind>(initialType);
+  const [loadingNetworks, setLoadingNetworks] = useState(false);
   const [meterType, setMeterType] = useState<"prepaid" | "postpaid">("prepaid");
   const [accountRef, setAccountRef] = useState("");
   const [verifying, setVerifying] = useState(false);
@@ -170,15 +171,24 @@ export default function BillPaymentPanel({ initialType = "AIRTIME" }: { initialT
   }, [corridors, ngnEnabled]);
 
   useEffect(() => {
+    let stale = false;
     setNetworks([]);
     setSelectedNetwork(null);
+    setLoadingNetworks(true);
     api
       .listBillNetworks(type)
       .then(({ networks }) => {
+        if (stale) return;
         setNetworks(networks);
         setSelectedNetwork(networks[0] ?? null);
       })
-      .catch(() => {});
+      .catch(() => {})
+      .finally(() => {
+        if (!stale) setLoadingNetworks(false);
+      });
+    return () => {
+      stale = true;
+    };
   }, [type]);
 
   // A different provider, meter type or number invalidates any earlier lookup.
@@ -487,7 +497,7 @@ export default function BillPaymentPanel({ initialType = "AIRTIME" }: { initialT
             value={selectedNetwork?.billerCode ?? ""}
             onChange={(e) => setSelectedNetwork(networks.find((n) => n.billerCode === e.target.value) ?? null)}
           >
-            {networks.length === 0 && <option value="">No networks available</option>}
+            {networks.length === 0 && <option value="">{loadingNetworks ? "Loading…" : "None available"}</option>}
             {networks.map((n) => (
               <option key={n.billerCode} value={n.billerCode}>
                 {n.network}
