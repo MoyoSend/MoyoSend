@@ -3,27 +3,30 @@ import { z } from "zod";
 import { prisma } from "../../db/client";
 import { requireAuth } from "../../middleware/auth";
 import { requireIdempotencyKey, getIdempotencyKey } from "../../middleware/idempotency";
-import { listNetworks, listDataBundles } from "./suppliers/registry";
+import { listNetworks, listDataBundles, verifyBillAccount } from "./suppliers/registry";
 import { createAndProcessBillPayment, createNgnBillCheckout, completePaystackBill } from "./bill.service";
 import { ComplianceHoldError } from "../transactions/transactions.service";
 import { requireFeature } from "../features/features";
 import { priceBill, priceBillNgn, MIN_BILL_NGN_MINOR, MIN_BILL_NGN_LOCAL_MINOR } from "./bills.pricing";
 import { isPaystackConfigured } from "../payments/paystack.service";
 
+const billTypeEnum = z.enum(["AIRTIME", "DATA", "ELECTRICITY", "TV"]);
+
 const createBillPaymentSchema = z
   .object({
-    type: z.enum(["AIRTIME", "DATA"]),
+    type: billTypeEnum,
     network: z.string().min(1),
     billerCode: z.string().min(1),
     itemCode: z.string().min(1),
     phoneNumber: z.string().min(5),
+    accountRef: z.string().min(3).max(40).optional(),
     ngnAmountMinor: z.coerce.bigint().positive().optional(),
     sendCurrency: z.string().length(3),
     paymentIntentId: z.string().min(1),
     sendAmountMinor: z.coerce.bigint().positive(),
   })
-  .refine((data) => data.type !== "AIRTIME" || data.ngnAmountMinor !== undefined, {
-    message: "ngnAmountMinor is required for airtime top-ups",
+  .refine((data) => !["AIRTIME", "ELECTRICITY"].includes(data.type) || data.ngnAmountMinor !== undefined, {
+    message: "An amount is required for airtime and electricity orders",
     path: ["ngnAmountMinor"],
   });
 
@@ -31,10 +34,28 @@ export default async function billsRoutes(app: FastifyInstance) {
   app.addHook("preHandler", requireAuth);
 
   app.get("/bills/networks", async (req, reply) => {
-    const query = z.object({ type: z.enum(["AIRTIME", "DATA"]) }).parse(req.query);
+    const query = z.object({ type: billTypeEnum }).parse(req.query);
     const networks = await listNetworks(query.type);
     return reply.send({ networks });
   });
+
+  // Confirm a meter / smartcard number and return the account holder's name,
+  // so the customer can check it is the right one before paying.
+  app.get(
+    "/bills/verify-account",
+    { config: { rateLimit: { max: 30, timeWindow: "1 minute" } } },
+    async (req, reply) => {
+      const query = z
+        .object({
+          billerCode: z.string().min(1),
+          accountRef: z.string().min(3).max(40),
+          itemCode: z.string().optional(),
+        })
+        .parse(req.query);
+      const result = await verifyBillAccount(query.billerCode, query.accountRef.trim(), query.itemCode);
+      return reply.send(result);
+    }
+  );
 
   app.get("/bills/data-bundles", async (req, reply) => {
     const query = z.object({ billerCode: z.string().min(1) }).parse(req.query);
@@ -93,11 +114,12 @@ export default async function billsRoutes(app: FastifyInstance) {
       if (!isPaystackConfigured()) return reply.serviceUnavailable("Naira payments are not available yet");
       const body = z
         .object({
-          type: z.enum(["AIRTIME", "DATA"]),
+          type: billTypeEnum,
           network: z.string().min(1),
           billerCode: z.string().min(1),
           itemCode: z.string().min(1),
           phoneNumber: z.string().min(5),
+          accountRef: z.string().min(3).max(40).optional(),
           ngnAmountMinor: z.coerce.bigint().positive().optional(),
         })
         .parse(req.body);
@@ -147,6 +169,7 @@ export default async function billsRoutes(app: FastifyInstance) {
           billerCode: body.billerCode,
           itemCode: body.itemCode,
           phoneNumber: body.phoneNumber,
+          accountRef: body.accountRef,
           ngnAmountMinor: body.ngnAmountMinor,
           sendCurrency: body.sendCurrency,
           paymentIntentId: body.paymentIntentId,

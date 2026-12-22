@@ -259,11 +259,12 @@ export const api = {
 
   createNgnCheckout: (
     input: {
-      type: "AIRTIME" | "DATA";
+      type: BillKind;
       network: string;
       billerCode: string;
       itemCode: string;
       phoneNumber: string;
+      accountRef?: string;
       ngnAmountMinor?: string;
     },
     idempotencyKey: string
@@ -296,8 +297,15 @@ export const api = {
   deletePaymentMethod: (id: string) =>
     request<{ removed: boolean }>(`/payments/payment-methods/${id}`, { method: "DELETE" }),
 
-  listBillNetworks: (type: "AIRTIME" | "DATA") =>
+  listBillNetworks: (type: BillKind) =>
     request<{ networks: BillNetwork[] }>(`/bills/networks?type=${type}`),
+
+  verifyBillAccount: (billerCode: string, accountRef: string, itemCode?: string) =>
+    request<{ valid: boolean; customerName?: string; address?: string; message?: string }>(
+      `/bills/verify-account?billerCode=${encodeURIComponent(billerCode)}&accountRef=${encodeURIComponent(accountRef)}${
+        itemCode ? `&itemCode=${encodeURIComponent(itemCode)}` : ""
+      }`
+    ),
 
   getBillPrice: (sendCurrency: string, ngnAmountMinor: number) =>
     request<{
@@ -315,11 +323,12 @@ export const api = {
 
   createBillPayment: (
     input: {
-      type: "AIRTIME" | "DATA";
+      type: BillKind;
       network: string;
       billerCode: string;
       itemCode: string;
       phoneNumber: string;
+      accountRef?: string;
       ngnAmountMinor?: string;
       sendCurrency: string;
       paymentIntentId: string;
@@ -342,6 +351,8 @@ export const api = {
     ),
 };
 
+export type BillKind = "AIRTIME" | "DATA" | "ELECTRICITY" | "TV";
+
 export type LimitIncreaseDocumentType = "PAY_SLIP" | "BANK_STATEMENT" | "TAX_RETURN" | "INVESTMENT_PENSION";
 
 export interface BillNetwork {
@@ -360,8 +371,9 @@ export interface BillDataBundle {
 
 export interface BillPayment {
   id: string;
-  type: "AIRTIME" | "DATA";
+  type: BillKind;
   network: string;
+  deliveryToken?: string | null;
   sendAmount: string;
   sendCurrency: string;
   ngnAmountMinor: string;

@@ -387,6 +387,8 @@ model ReferralReward {
 enum BillPaymentType {
   AIRTIME
   DATA
+  ELECTRICITY
+  TV
 }
 
 enum BillPaymentStatus {
@@ -422,6 +424,8 @@ model BillPayment {
   paymentIntentId   String?           @unique // Stripe PaymentIntent id backing this bill payment's real charge
   paymentProvider   String            @default("STRIPE") // "STRIPE" (foreign card) | "PAYSTACK" (naira, Nigeria)
   paystackReference String?           @unique // Paystack transaction reference for naira orders
+  accountRef        String? // encrypted meter number / TV smartcard number (electricity + TV orders)
+  deliveryToken     String? // electricity token (or similar proof of delivery) to show the customer
   failureReason     String?
   createdAt         DateTime          @default(now())
   updatedAt         DateTime          @updatedAt

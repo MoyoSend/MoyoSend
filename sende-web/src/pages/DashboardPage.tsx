@@ -30,6 +30,7 @@ export default function DashboardPage() {
   const [tab, setTab] = useState<Tab>(() =>
     new URLSearchParams(window.location.search).get("tab") === "bills" ? "bills" : "home"
   );
+  const [billType, setBillType] = useState<"AIRTIME" | "DATA" | "ELECTRICITY" | "TV">("AIRTIME");
   // Defaults are the conservative (licensing-safe) state, used until /config
   // loads or if it fails: money transfer and wallet hidden, bills on.
   const [features, setFeatures] = useState({ sendMoney: false, wallet: false, bills: true, esim: false });
@@ -164,7 +165,10 @@ export default function DashboardPage() {
           <ProductHub
             features={features}
             userEmail={user?.email}
-            onOpenBills={() => setTab("bills")}
+            onOpenBills={(t) => {
+              setBillType(t ?? "AIRTIME");
+              setTab("bills");
+            }}
             onOpenSend={() => setTab("send")}
           />
         )}
@@ -267,7 +271,7 @@ export default function DashboardPage() {
 
         {tab === "limits" && <TransferLimitsPanel />}
 
-        {tab === "bills" && <BillPaymentPanel />}
+        {tab === "bills" && <BillPaymentPanel key={billType} initialType={billType} />}
 
         {tab === "cards" && <ManageCardsPanel />}
 

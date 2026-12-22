@@ -2,7 +2,7 @@ import { env } from "../../../config/env";
 import { logger } from "../../../utils/logger";
 import { flutterwaveSupplier } from "./flutterwave.supplier";
 import { vtpassSupplier } from "./vtpass.supplier";
-import type { BillSupplier, BillNetwork, BillDataBundle } from "./types";
+import type { BillSupplier, BillNetwork, BillDataBundle, BillType, AccountVerification } from "./types";
 
 const ALL: Record<string, BillSupplier> = {
   flutterwave: flutterwaveSupplier,
@@ -29,7 +29,7 @@ export function splitBillerCode(prefixed: string): { supplier: BillSupplier; bil
 }
 
 /** First configured supplier (in preference order) that returns networks. */
-export async function listNetworks(type: "AIRTIME" | "DATA"): Promise<BillNetwork[]> {
+export async function listNetworks(type: BillType): Promise<BillNetwork[]> {
   for (const supplier of ordered()) {
     try {
       const networks = await supplier.listNetworks(type);
@@ -52,6 +52,17 @@ export async function listDataBundles(prefixedBillerCode: string): Promise<BillD
 export async function getDataBundlePrice(prefixedBillerCode: string, itemCode: string): Promise<bigint | null> {
   const { supplier, billerCode } = splitBillerCode(prefixedBillerCode);
   return supplier.getDataBundlePrice(billerCode, itemCode);
+}
+
+/** Confirm a meter / smartcard number with the supplier before charging. */
+export async function verifyBillAccount(
+  prefixedBillerCode: string,
+  accountRef: string,
+  itemCode?: string
+): Promise<AccountVerification> {
+  const { supplier, billerCode } = splitBillerCode(prefixedBillerCode);
+  if (!supplier.verifyAccount) return { valid: false, message: "This provider can't verify accounts" };
+  return supplier.verifyAccount({ billerCode, accountRef, itemCode });
 }
 
 export async function payBill(

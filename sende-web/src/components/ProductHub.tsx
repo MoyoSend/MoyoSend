@@ -6,7 +6,7 @@ type Features = { sendMoney: boolean; wallet: boolean; bills: boolean; esim: boo
 interface Props {
   features: Features;
   userEmail?: string;
-  onOpenBills: () => void;
+  onOpenBills: (type?: "AIRTIME" | "DATA" | "ELECTRICITY" | "TV") => void;
   onOpenSend: () => void;
 }
 
@@ -37,7 +37,7 @@ export default function ProductHub({ features, userEmail, onOpenBills, onOpenSen
       icon: "📱",
       title: "Airtime",
       desc: "Top up any Nigerian number",
-      action: onOpenBills,
+      action: () => onOpenBills("AIRTIME"),
       soon: !features.bills,
     },
     {
@@ -45,11 +45,25 @@ export default function ProductHub({ features, userEmail, onOpenBills, onOpenSen
       icon: "📶",
       title: "Data bundles",
       desc: "MTN, Glo, Airtel, 9mobile",
-      action: onOpenBills,
+      action: () => onOpenBills("DATA"),
       soon: !features.bills,
     },
-    { key: "electricity", icon: "💡", title: "Electricity", desc: "Pay light bills for family", action: () => {}, soon: true },
-    { key: "tv", icon: "📺", title: "TV", desc: "DStv, GOtv, StarTimes", action: () => {}, soon: true },
+    {
+      key: "electricity",
+      icon: "💡",
+      title: "Electricity",
+      desc: "Pay light bills for family",
+      action: () => onOpenBills("ELECTRICITY"),
+      soon: !features.bills,
+    },
+    {
+      key: "tv",
+      icon: "📺",
+      title: "TV",
+      desc: "DStv, GOtv, StarTimes",
+      action: () => onOpenBills("TV"),
+      soon: !features.bills,
+    },
     {
       key: "esim",
       icon: "🌍",

@@ -3,6 +3,7 @@ import {
   api,
   newIdempotencyKey,
   ApiError,
+  type BillKind,
   type BillNetwork,
   type BillDataBundle,
   type BillPayment,
@@ -40,11 +41,16 @@ function billStatusBadgeClass(status: string) {
   return "status-badge-pending";
 }
 
-export default function BillPaymentPanel() {
+export default function BillPaymentPanel({ initialType = "AIRTIME" }: { initialType?: BillKind }) {
   const [corridors, setCorridors] = useState<Corridor[]>([]);
   const [corridorsLoaded, setCorridorsLoaded] = useState(false);
   const [sendCurrency, setSendCurrency] = useState("");
-  const [type, setType] = useState<"AIRTIME" | "DATA">("AIRTIME");
+  const [type, setType] = useState<BillKind>(initialType);
+  const [meterType, setMeterType] = useState<"prepaid" | "postpaid">("prepaid");
+  const [accountRef, setAccountRef] = useState("");
+  const [verifying, setVerifying] = useState(false);
+  const [verified, setVerified] = useState<{ name: string; address?: string } | null>(null);
+  const [verifyError, setVerifyError] = useState<string | null>(null);
   const [networks, setNetworks] = useState<BillNetwork[]>([]);
   const [selectedNetwork, setSelectedNetwork] = useState<BillNetwork | null>(null);
   const [bundles, setBundles] = useState<BillDataBundle[]>([]);
@@ -75,7 +81,7 @@ export default function BillPaymentPanel() {
   const [returnMessage, setReturnMessage] = useState<string | null>(null);
 
   const isNgn = sendCurrency === "NGN";
-  const minNgnMinor = isNgn ? MIN_NGN_LOCAL_MINOR : MIN_NGN_MINOR;
+  const minNgnMinor = isNgn ? (type === "ELECTRICITY" ? 50_000 : MIN_NGN_LOCAL_MINOR) : MIN_NGN_MINOR;
 
   useEffect(() => {
     Promise.all([
@@ -164,14 +170,45 @@ export default function BillPaymentPanel() {
   }, [corridors, ngnEnabled]);
 
   useEffect(() => {
-    api.listBillNetworks(type).then(({ networks }) => {
-      setNetworks(networks);
-      setSelectedNetwork(networks[0] ?? null);
-    });
+    setNetworks([]);
+    setSelectedNetwork(null);
+    api
+      .listBillNetworks(type)
+      .then(({ networks }) => {
+        setNetworks(networks);
+        setSelectedNetwork(networks[0] ?? null);
+      })
+      .catch(() => {});
   }, [type]);
 
+  // A different provider, meter type or number invalidates any earlier lookup.
   useEffect(() => {
-    if (type !== "DATA" || !selectedNetwork) {
+    setVerified(null);
+    setVerifyError(null);
+  }, [type, selectedNetwork, meterType, accountRef]);
+
+  const needsAccount = type === "ELECTRICITY" || type === "TV";
+  const usesBundles = type === "DATA" || type === "TV";
+
+  async function verifyAccountNow() {
+    if (!selectedNetwork || !accountRef.trim()) return;
+    setVerifying(true);
+    setVerifyError(null);
+    setVerified(null);
+    try {
+      const itemCode = type === "ELECTRICITY" ? meterType : selectedNetwork.itemCode;
+      const r = await api.verifyBillAccount(selectedNetwork.billerCode, accountRef.trim(), itemCode);
+      if (r.valid) setVerified({ name: r.customerName ?? "Account found", address: r.address });
+      else setVerifyError(r.message ?? "We couldn't find that account. Please check the number.");
+    } catch {
+      setVerifyError("We couldn't check that number right now. Please try again.");
+    } finally {
+      setVerifying(false);
+    }
+  }
+
+  useEffect(() => {
+    if (!usesBundles || !selectedNetwork) {
       setBundles([]);
       setSelectedBundle(null);
       return;
@@ -183,7 +220,7 @@ export default function BillPaymentPanel() {
       .then(({ bundles }) => setBundles(bundles))
       .catch(() => setBundles([]))
       .finally(() => setLoadingBundles(false));
-  }, [type, selectedNetwork]);
+  }, [usesBundles, selectedNetwork]);
 
   useEffect(() => {
     api.listBillPayments().then(({ billPayments }) => setHistory(billPayments));
@@ -191,7 +228,7 @@ export default function BillPaymentPanel() {
 
   // The naira amount being bought (in kobo), or null if not chosen yet.
   const targetNgnMinor =
-    type === "DATA" ? (selectedBundle ? Number(selectedBundle.amountNgnMinor) : null) : Number(ngnAmount) * 100;
+    usesBundles ? (selectedBundle ? Number(selectedBundle.amountNgnMinor) : null) : Number(ngnAmount) * 100;
   const belowMinimum = targetNgnMinor !== null && targetNgnMinor > 0 && targetNgnMinor < minNgnMinor;
 
   // Live price breakdown from the server — the exact same numbers the
@@ -237,11 +274,16 @@ export default function BillPaymentPanel() {
   // Paystack confirms payment.
   async function startNgnCheckout() {
     if (!selectedNetwork || !phoneNumber || belowMinimum) return;
-    if (type === "DATA" && !selectedBundle) return;
+    if (usesBundles && !selectedBundle) return;
+    if (needsAccount && !verified) return;
     setError(null);
     setCreatingIntent(true);
     try {
-      const itemCode = type === "DATA" ? selectedBundle!.itemCode : selectedNetwork.itemCode;
+      const itemCode = usesBundles
+        ? selectedBundle!.itemCode
+        : type === "ELECTRICITY"
+          ? meterType
+          : selectedNetwork.itemCode;
       const res = await api.createNgnCheckout(
         {
           type,
@@ -249,7 +291,8 @@ export default function BillPaymentPanel() {
           billerCode: selectedNetwork.billerCode,
           itemCode,
           phoneNumber,
-          ngnAmountMinor: type === "DATA" ? undefined : String(Math.round(Number(ngnAmount) * 100)),
+          accountRef: needsAccount ? accountRef.trim() : undefined,
+          ngnAmountMinor: usesBundles ? undefined : String(Math.round(Number(ngnAmount) * 100)),
         },
         newIdempotencyKey()
       );
@@ -276,8 +319,9 @@ export default function BillPaymentPanel() {
 
   async function startPayment() {
     if (!selectedNetwork || !phoneNumber || !sendCurrency) return;
-    if (type === "DATA" && !selectedBundle) return;
-    if (type === "AIRTIME" && !(Number(ngnAmount) > 0)) return;
+    if (usesBundles && !selectedBundle) return;
+    if (needsAccount && !verified) return;
+    if (!usesBundles && !(Number(ngnAmount) > 0)) return;
     if (belowMinimum) return;
     setError(null);
     setCreatingIntent(true);
@@ -338,8 +382,12 @@ export default function BillPaymentPanel() {
     setError(null);
     setSending(true);
     try {
-      const itemCode = type === "DATA" ? selectedBundle!.itemCode : selectedNetwork.itemCode;
-      const ngnAmountMinor = type === "DATA" ? undefined : String(Math.round(Number(ngnAmount) * 100));
+      const itemCode = usesBundles
+        ? selectedBundle!.itemCode
+        : type === "ELECTRICITY"
+          ? meterType
+          : selectedNetwork.itemCode;
+      const ngnAmountMinor = usesBundles ? undefined : String(Math.round(Number(ngnAmount) * 100));
       const res = await api.createBillPayment(
         {
           type,
@@ -347,6 +395,7 @@ export default function BillPaymentPanel() {
           billerCode: selectedNetwork.billerCode,
           itemCode,
           phoneNumber,
+          accountRef: needsAccount ? accountRef.trim() : undefined,
           ngnAmountMinor,
           sendCurrency,
           paymentIntentId,
@@ -371,6 +420,7 @@ export default function BillPaymentPanel() {
     setReturnMessage(null);
     setError(null);
     setPhoneNumber("");
+    setAccountRef("");
     setNumberConfirmed(false);
     setNgnAmount("2000");
     setSelectedBundle(null);
@@ -424,13 +474,15 @@ export default function BillPaymentPanel() {
         </label>
         <label>
           Type
-          <select value={type} onChange={(e) => setType(e.target.value as "AIRTIME" | "DATA")}>
+          <select value={type} onChange={(e) => setType(e.target.value as BillKind)}>
             <option value="AIRTIME">Airtime</option>
             <option value="DATA">Data bundle</option>
+            <option value="ELECTRICITY">Electricity</option>
+            <option value="TV">TV subscription</option>
           </select>
         </label>
         <label>
-          Network
+          {type === "ELECTRICITY" ? "Electricity company" : type === "TV" ? "TV provider" : "Network"}
           <select
             value={selectedNetwork?.billerCode ?? ""}
             onChange={(e) => setSelectedNetwork(networks.find((n) => n.billerCode === e.target.value) ?? null)}
@@ -443,26 +495,67 @@ export default function BillPaymentPanel() {
             ))}
           </select>
         </label>
+        {type === "ELECTRICITY" && (
+          <label>
+            Meter type
+            <select value={meterType} onChange={(e) => setMeterType(e.target.value as "prepaid" | "postpaid")}>
+              <option value="prepaid">Prepaid</option>
+              <option value="postpaid">Postpaid</option>
+            </select>
+          </label>
+        )}
+        {needsAccount && (
+          <div>
+            <label>
+              {type === "ELECTRICITY" ? "Meter number" : "Smartcard / IUC number"}
+              <input
+                type="text"
+                inputMode="numeric"
+                value={accountRef}
+                onChange={(e) => {
+                  setAccountRef(e.target.value.replace(/\s/g, ""));
+                  setNumberConfirmed(false);
+                }}
+              />
+            </label>
+            <button
+              type="button"
+              className="btn-secondary"
+              disabled={verifying || !accountRef.trim() || !selectedNetwork}
+              onClick={verifyAccountNow}
+            >
+              {verifying ? "Checking…" : "Verify"}
+            </button>
+            {verified && (
+              <p className="success">
+                {verified.name}
+                {verified.address ? ` — ${verified.address}` : ""}
+              </p>
+            )}
+            {verifyError && <p className="error">{verifyError}</p>}
+          </div>
+        )}
         <label>
-          Phone number
+          {needsAccount ? "Your phone number (for the receipt)" : "Phone number"}
           <input
             type="tel"
             placeholder="e.g. 08012345678"
             value={phoneNumber}
             onChange={(e) => {
               setPhoneNumber(e.target.value);
-              setNumberConfirmed(false);
+              if (!needsAccount) setNumberConfirmed(false);
             }}
           />
         </label>
         <p className="number-warning">
-          Double-check this number. Airtime and data sent to the wrong number cannot be recovered or refunded. If the
-          network fails to deliver, you are refunded automatically.
+          {needsAccount
+            ? "Check the name shown after Verify matches the account holder. Payments to the wrong meter or smartcard cannot be recovered. If the provider fails to deliver, you are refunded automatically."
+            : "Double-check this number. Airtime and data sent to the wrong number cannot be recovered or refunded. If the network fails to deliver, you are refunded automatically."}
         </p>
 
-        {type === "DATA" ? (
+        {usesBundles ? (
           <div className="bundle-picker">
-            <span className="hint">Choose a data bundle</span>
+            <span className="hint">{type === "TV" ? "Choose a package" : "Choose a data bundle"}</span>
             {loadingBundles && <p className="muted">Loading bundles…</p>}
             {!loadingBundles && selectedNetwork && bundles.length === 0 && (
               <p className="muted">No bundles found for this network right now.</p>
@@ -487,7 +580,7 @@ export default function BillPaymentPanel() {
         ) : (
           <div>
             <label>
-              How much airtime? (NGN)
+              {type === "ELECTRICITY" ? "How much electricity? (NGN)" : "How much airtime? (NGN)"}
               <input
                 type="number"
                 min={minNgnMinor / 100}
@@ -514,7 +607,7 @@ export default function BillPaymentPanel() {
         {belowMinimum && (
           <p className="hint">
             The minimum order is ₦{(minNgnMinor / 100).toLocaleString()}.{" "}
-            {type === "DATA" ? "Please choose a larger bundle." : "Please enter a larger amount."}
+            {usesBundles ? "Please choose a larger package." : "Please enter a larger amount."}
           </p>
         )}
 
@@ -523,7 +616,7 @@ export default function BillPaymentPanel() {
           <div className="price-breakdown">
             <div className="price-row">
               <span>
-                {type === "AIRTIME" ? "Airtime" : "Data bundle"} (₦{(targetNgnMinor / 100).toLocaleString()})
+                {{ AIRTIME: "Airtime", DATA: "Data bundle", ELECTRICITY: "Electricity", TV: "TV subscription" }[type]} (₦{(targetNgnMinor / 100).toLocaleString()})
               </span>
               <span>{money(price.baseMinor, sendCurrency)}</span>
             </div>
@@ -552,8 +645,8 @@ export default function BillPaymentPanel() {
           <label className="checkbox-label number-confirm">
             <input type="checkbox" checked={numberConfirmed} onChange={(e) => setNumberConfirmed(e.target.checked)} />
             <span>
-              I have checked that <strong>{phoneNumber || "the number"}</strong> is correct and I understand there is no
-              refund for a wrong number.
+              I have checked that <strong>{(needsAccount ? accountRef : phoneNumber) || "the number"}</strong> is
+              correct and I understand there is no refund for a wrong {needsAccount ? "meter or smartcard" : "number"}.
             </span>
           </label>
         )}
@@ -617,7 +710,8 @@ export default function BillPaymentPanel() {
               belowMinimum ||
               !price ||
               !numberConfirmed ||
-              (type === "DATA" ? !selectedBundle : !(Number(ngnAmount) > 0))
+              (needsAccount && !verified) ||
+              (usesBundles ? !selectedBundle : !(Number(ngnAmount) > 0))
             }
             onClick={isNgn ? startNgnCheckout : startPayment}
           >
@@ -643,8 +737,13 @@ export default function BillPaymentPanel() {
               {history.map((b) => (
                 <tr key={b.id}>
                   <td>{new Date(b.createdAt).toLocaleString()}</td>
-                  <td>{b.type === "AIRTIME" ? "Airtime" : "Data"}</td>
-                  <td>{b.network}</td>
+                  <td>{{ AIRTIME: "Airtime", DATA: "Data", ELECTRICITY: "Electricity", TV: "TV" }[b.type]}</td>
+                  <td>
+                    {b.network}
+                    {b.deliveryToken && b.type === "ELECTRICITY" && (
+                      <div className="hint">Token: {b.deliveryToken}</div>
+                    )}
+                  </td>
                   <td>
                     {(Number(b.sendAmount) / 100).toFixed(2)} {b.sendCurrency}
                   </td>

@@ -12,18 +12,35 @@ import {
 import { initializeTransaction, verifyTransaction, refundTransaction } from "../payments/paystack.service";
 import { requeryVtpass } from "./suppliers/vtpass.supplier";
 import { encryptField, decryptField } from "../../utils/crypto";
-import { getDataBundlePrice, payBill } from "./suppliers/registry";
+import { getDataBundlePrice, payBill, verifyBillAccount } from "./suppliers/registry";
+import type { BillType } from "./suppliers/types";
 import { getOrCreateSystemAccount, getOrCreateUserWallet, postLedgerEntries } from "../ledger/ledger.service";
 import { runComplianceScreening, ComplianceHoldError } from "../transactions/transactions.service";
 import { verifyPaymentIntent, refundPaymentIntent } from "../payments/payment.service";
+// Types whose price comes from the supplier's own catalogue (a fixed bundle /
+// bouquet) rather than an amount the customer types in.
+const isCatalogPriced = (type: BillType) => type === "DATA" || type === "TV";
+
+// Smallest naira order accepted when paying in naira, per product.
+function minLocalNgnMinor(type: BillType): bigint {
+  return type === "ELECTRICITY" ? 50_000n : MIN_BILL_NGN_LOCAL_MINOR; // ₦500 electricity, else ₦100
+}
+
+function requireAccountRef(type: BillType, accountRef?: string) {
+  if ((type === "ELECTRICITY" || type === "TV") && !accountRef?.trim()) {
+    throw new Error("A meter or smartcard number is required");
+  }
+}
+
 interface CreateBillPaymentInput {
   idempotencyKey: string;
   userId: string;
-  type: "AIRTIME" | "DATA";
+  type: BillType;
   network: string;
   billerCode: string;
   itemCode: string;
   phoneNumber: string;
+  accountRef?: string; // meter / smartcard number (electricity + TV)
   ngnAmountMinor?: bigint; // required for AIRTIME; ignored for DATA (catalog price used instead)
   sendCurrency: string;
   paymentIntentId: string;
@@ -51,8 +68,9 @@ export async function createAndProcessBillPayment(input: CreateBillPaymentInput)
   // the caller specifies the Naira top-up amount directly; data bundles are
   // fixed-price SKUs, so the price comes from the supplier's own catalog
   // instead of trusting whatever the client sent.
+  requireAccountRef(input.type, input.accountRef);
   let ngnAmountMinor: bigint;
-  if (input.type === "DATA") {
+  if (isCatalogPriced(input.type)) {
     const bundlePrice = await getDataBundlePrice(input.billerCode, input.itemCode);
     if (bundlePrice === null) {
       throw new Error(`Couldn't find bundle ${input.itemCode} in the current catalog for ${input.billerCode}`);
@@ -60,7 +78,7 @@ export async function createAndProcessBillPayment(input: CreateBillPaymentInput)
     ngnAmountMinor = bundlePrice;
   } else {
     if (input.ngnAmountMinor === undefined || input.ngnAmountMinor <= 0n) {
-      throw new Error("ngnAmountMinor is required for airtime top-ups");
+      throw new Error("ngnAmountMinor is required for airtime and electricity orders");
     }
     ngnAmountMinor = input.ngnAmountMinor;
   }
@@ -101,6 +119,7 @@ export async function createAndProcessBillPayment(input: CreateBillPaymentInput)
       type: input.type,
       network: input.network,
       phoneNumber: encryptField(input.phoneNumber),
+      accountRef: input.accountRef ? encryptField(input.accountRef) : null,
       billerCode: input.billerCode,
       itemCode: input.itemCode,
       sendAmount: sendAmountMinor,
@@ -180,6 +199,7 @@ export async function createAndProcessBillPayment(input: CreateBillPaymentInput)
     type: input.type,
     itemCode: input.itemCode,
     phoneNumber: input.phoneNumber,
+    accountRef: input.accountRef,
     ngnAmountMinor,
     reference: providerReference,
   });
@@ -191,9 +211,10 @@ export async function createAndProcessBillPayment(input: CreateBillPaymentInput)
 async function dispatchBill(p: {
   billPaymentId: string;
   billerCode: string;
-  type: "AIRTIME" | "DATA";
+  type: BillType;
   itemCode: string;
   phoneNumber: string;
+  accountRef?: string;
   ngnAmountMinor: bigint;
   reference: string;
 }) {
@@ -203,6 +224,7 @@ async function dispatchBill(p: {
       type: p.type,
       itemCode: p.itemCode,
       phoneNumber: p.phoneNumber,
+      accountRef: p.accountRef,
       amountNgnMinor: p.ngnAmountMinor,
       reference: p.reference,
     });
@@ -223,7 +245,10 @@ async function dispatchBill(p: {
   }
 
   if (result.status === "ACCEPTED") {
-    await prisma.billPayment.update({ where: { id: p.billPaymentId }, data: { status: "SENT_TO_PROVIDER" } });
+    await prisma.billPayment.update({
+      where: { id: p.billPaymentId },
+      data: { status: "SENT_TO_PROVIDER", ...(result.token ? { deliveryToken: result.token } : {}) },
+    });
     // Some suppliers (VTpass) confirm delivery synchronously.
     if (result.delivered) await confirmBillPayment(p.billPaymentId);
   } else {
@@ -241,11 +266,12 @@ interface CreateNgnCheckoutInput {
   idempotencyKey: string;
   userId: string;
   userEmail: string;
-  type: "AIRTIME" | "DATA";
+  type: BillType;
   network: string;
   billerCode: string;
   itemCode: string;
   phoneNumber: string;
+  accountRef?: string;
   ngnAmountMinor?: bigint;
 }
 
@@ -263,18 +289,28 @@ export async function createNgnBillCheckout(input: CreateNgnCheckoutInput) {
     return { billPaymentId: existing.id, authorizationUrl };
   }
 
+  requireAccountRef(input.type, input.accountRef);
   let ngnAmountMinor: bigint;
-  if (input.type === "DATA") {
+  if (isCatalogPriced(input.type)) {
     const bundlePrice = await getDataBundlePrice(input.billerCode, input.itemCode);
-    if (bundlePrice === null) throw new Error("That data bundle is no longer available");
+    if (bundlePrice === null) throw new Error("That bundle is no longer available");
     ngnAmountMinor = bundlePrice;
   } else {
     if (input.ngnAmountMinor === undefined || input.ngnAmountMinor <= 0n) {
-      throw new Error("ngnAmountMinor is required for airtime top-ups");
+      throw new Error("An amount is required for airtime and electricity orders");
     }
     ngnAmountMinor = input.ngnAmountMinor;
   }
-  if (ngnAmountMinor < MIN_BILL_NGN_LOCAL_MINOR) throw new Error("The minimum order is ₦100");
+  const minOrder = minLocalNgnMinor(input.type);
+  if (ngnAmountMinor < minOrder) {
+    throw new Error(`The minimum order is ₦${(Number(minOrder) / 100).toLocaleString()}`);
+  }
+
+  // Never take money for a meter or smartcard that doesn't exist.
+  if ((input.type === "ELECTRICITY" || input.type === "TV") && input.accountRef) {
+    const check = await verifyBillAccount(input.billerCode, input.accountRef.trim(), input.itemCode);
+    if (!check.valid) throw new Error(check.message ?? "We couldn't verify that number");
+  }
 
   // Simple daily cap per user (the card-based compliance screening is
   // deliberately not applied to naira airtime/data, which needs no KYC).
@@ -302,6 +338,7 @@ export async function createNgnBillCheckout(input: CreateNgnCheckoutInput) {
       type: input.type,
       network: input.network,
       phoneNumber: encryptField(input.phoneNumber),
+      accountRef: input.accountRef ? encryptField(input.accountRef.trim()) : null,
       billerCode: input.billerCode,
       itemCode: input.itemCode,
       sendAmount: price.totalMinor, // what the customer pays, in kobo
@@ -385,6 +422,7 @@ export async function completePaystackBill(paystackReference: string) {
     type: bill.type,
     itemCode: bill.itemCode,
     phoneNumber: decryptField(bill.phoneNumber),
+    accountRef: bill.accountRef ? decryptField(bill.accountRef) : undefined,
     ngnAmountMinor: bill.ngnAmountMinor,
     reference: bill.providerReference ?? bill.id,
   });
@@ -402,9 +440,15 @@ export async function reconcileVtpassBill(billPaymentId: string) {
   if (!bill || bill.status !== "SENT_TO_PROVIDER") return bill;
   if (!bill.billerCode.startsWith("vtpass:") || !bill.providerTxRef) return bill;
 
-  const outcome = await requeryVtpass(bill.providerTxRef);
-  if (outcome === "delivered") await confirmBillPayment(bill.id);
-  else if (outcome === "failed") await refundBillPayment(bill.id, "provider_failed");
+  const { outcome, token } = await requeryVtpass(bill.providerTxRef);
+  if (outcome === "delivered") {
+    if (token && !bill.deliveryToken) {
+      await prisma.billPayment.update({ where: { id: bill.id }, data: { deliveryToken: token } });
+    }
+    await confirmBillPayment(bill.id);
+  } else if (outcome === "failed") {
+    await refundBillPayment(bill.id, "provider_failed");
+  }
   return prisma.billPayment.findUniqueOrThrow({ where: { id: bill.id } });
 }
 

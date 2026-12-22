@@ -12,10 +12,14 @@ import type { BillSupplier } from "./types";
 export const flutterwaveSupplier: BillSupplier = {
   name: "flutterwave",
   isConfigured: () => env.PAYOUT_PROVIDER_AFRICA === "flutterwave" && Boolean(env.PAYOUT_AFRICA_API_KEY),
-  listNetworks: (type) => listNigeriaBillNetworks(type),
+  // Flutterwave is only wired for airtime and data here.
+  listNetworks: async (type) => (type === "AIRTIME" || type === "DATA" ? listNigeriaBillNetworks(type) : []),
   listDataBundles: (billerCode) => listNigeriaDataBundles(billerCode),
   getDataBundlePrice: (billerCode, itemCode) => getDataBundlePrice(billerCode, itemCode),
   async pay(req) {
+    if (req.type !== "AIRTIME" && req.type !== "DATA") {
+      return { status: "REJECTED", reason: "Flutterwave does not support this bill type here" };
+    }
     const res = await sendBillPayment({
       billerCode: req.billerCode,
       itemCode: req.itemCode,
