@@ -23,7 +23,7 @@ const isCatalogPriced = (type: BillType) => type === "DATA" || type === "TV";
 
 // Smallest naira order accepted when paying in naira, per product.
 function minLocalNgnMinor(type: BillType): bigint {
-  return type === "ELECTRICITY" ? 50_000n : MIN_BILL_NGN_LOCAL_MINOR; // ₦500 electricity, else ₦100
+  return type === "ELECTRICITY" ? 100_000n : MIN_BILL_NGN_LOCAL_MINOR; // ₦1,000 electricity (VTpass rejects less), else ₦100
 }
 
 function requireAccountRef(type: BillType, accountRef?: string) {
