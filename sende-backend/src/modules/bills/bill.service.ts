@@ -11,6 +11,7 @@ import {
 } from "./bills.pricing";
 import { initializeTransaction, verifyTransaction, refundTransaction } from "../payments/paystack.service";
 import { requeryVtpass } from "./suppliers/vtpass.supplier";
+import { requeryEsim } from "./suppliers/esimaccess.supplier";
 import { encryptField, decryptField } from "../../utils/crypto";
 import { getDataBundlePrice, payBill, verifyBillAccount } from "./suppliers/registry";
 import type { BillType } from "./suppliers/types";
@@ -19,7 +20,7 @@ import { runComplianceScreening, ComplianceHoldError } from "../transactions/tra
 import { verifyPaymentIntent, refundPaymentIntent } from "../payments/payment.service";
 // Types whose price comes from the supplier's own catalogue (a fixed bundle /
 // bouquet) rather than an amount the customer types in.
-const isCatalogPriced = (type: BillType) => type === "DATA" || type === "TV";
+const isCatalogPriced = (type: BillType) => type === "DATA" || type === "TV" || type === "ESIM";
 
 // Smallest naira order accepted when paying in naira, per product.
 function minLocalNgnMinor(type: BillType): bigint {
@@ -448,6 +449,28 @@ export async function reconcileVtpassBill(billPaymentId: string) {
     await confirmBillPayment(bill.id);
   } else if (outcome === "failed") {
     await refundBillPayment(bill.id, "provider_failed");
+  }
+  return prisma.billPayment.findUniqueOrThrow({ where: { id: bill.id } });
+}
+
+/**
+ * Settle an eSIM order that was ordered but not yet ready when we last looked:
+ * fetch the install link and mark it delivered. Orders that stay unready for
+ * a long time are flagged for a manual check rather than refunded blindly
+ * (the eSIM may exist at the supplier).
+ */
+export async function reconcileEsimBill(billPaymentId: string) {
+  const bill = await prisma.billPayment.findUnique({ where: { id: billPaymentId } });
+  if (!bill || bill.status !== "SENT_TO_PROVIDER") return bill;
+  if (!bill.billerCode.startsWith("esimaccess:") || !bill.providerTxRef) return bill;
+
+  const r = await requeryEsim(bill.providerTxRef);
+  if (r.ready && r.token) {
+    await prisma.billPayment.update({ where: { id: bill.id }, data: { deliveryToken: r.token } });
+    await confirmBillPayment(bill.id);
+  } else if (Date.now() - bill.updatedAt.getTime() > 30 * 60 * 1000 && !bill.failureReason) {
+    logger.error({ billPaymentId: bill.id, orderNo: bill.providerTxRef }, "bills.esim.stuck");
+    await prisma.billPayment.update({ where: { id: bill.id }, data: { failureReason: "ESIM_NOT_READY_CHECK_MANUALLY" } });
   }
   return prisma.billPayment.findUniqueOrThrow({ where: { id: bill.id } });
 }

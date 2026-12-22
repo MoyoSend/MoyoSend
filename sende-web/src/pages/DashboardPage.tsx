@@ -30,7 +30,7 @@ export default function DashboardPage() {
   const [tab, setTab] = useState<Tab>(() =>
     new URLSearchParams(window.location.search).get("tab") === "bills" ? "bills" : "home"
   );
-  const [billType, setBillType] = useState<"AIRTIME" | "DATA" | "ELECTRICITY" | "TV">("AIRTIME");
+  const [billType, setBillType] = useState<"AIRTIME" | "DATA" | "ELECTRICITY" | "TV" | "ESIM">("AIRTIME");
   // Defaults are the conservative (licensing-safe) state, used until /config
   // loads or if it fails: money transfer and wallet hidden, bills on.
   const [features, setFeatures] = useState({ sendMoney: false, wallet: false, bills: true, esim: false });

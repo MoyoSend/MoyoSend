@@ -263,7 +263,7 @@ export const api = {
       network: string;
       billerCode: string;
       itemCode: string;
-      phoneNumber: string;
+      phoneNumber?: string;
       accountRef?: string;
       ngnAmountMinor?: string;
     },
@@ -327,7 +327,7 @@ export const api = {
       network: string;
       billerCode: string;
       itemCode: string;
-      phoneNumber: string;
+      phoneNumber?: string;
       accountRef?: string;
       ngnAmountMinor?: string;
       sendCurrency: string;
@@ -351,7 +351,7 @@ export const api = {
     ),
 };
 
-export type BillKind = "AIRTIME" | "DATA" | "ELECTRICITY" | "TV";
+export type BillKind = "AIRTIME" | "DATA" | "ELECTRICITY" | "TV" | "ESIM";
 
 export type LimitIncreaseDocumentType = "PAY_SLIP" | "BANK_STATEMENT" | "TAX_RETURN" | "INVESTMENT_PENSION";
 

@@ -1,6 +1,6 @@
 import { prisma } from "../../db/client";
 import { logger } from "../../utils/logger";
-import { completePaystackBill, reconcileVtpassBill } from "./bill.service";
+import { completePaystackBill, reconcileVtpassBill, reconcileEsimBill } from "./bill.service";
 
 const INTERVAL_MS = 2 * 60 * 1000;
 
@@ -27,6 +27,22 @@ async function runOnce() {
       await reconcileVtpassBill(bill.id);
     } catch (err) {
       logger.error({ err, billPaymentId: bill.id }, "bills.reconcile.vtpass_failed");
+    }
+  }
+
+  const pendingEsims = await prisma.billPayment.findMany({
+    where: {
+      status: "SENT_TO_PROVIDER",
+      billerCode: { startsWith: "esimaccess:" },
+      updatedAt: { lt: new Date(now - 30 * 1000) },
+    },
+    take: 50,
+  });
+  for (const bill of pendingEsims) {
+    try {
+      await reconcileEsimBill(bill.id);
+    } catch (err) {
+      logger.error({ err, billPaymentId: bill.id }, "bills.reconcile.esim_failed");
     }
   }
 

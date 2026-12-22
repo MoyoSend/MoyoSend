@@ -2,11 +2,13 @@ import { env } from "../../../config/env";
 import { logger } from "../../../utils/logger";
 import { flutterwaveSupplier } from "./flutterwave.supplier";
 import { vtpassSupplier } from "./vtpass.supplier";
+import { esimAccessSupplier } from "./esimaccess.supplier";
 import type { BillSupplier, BillNetwork, BillDataBundle, BillType, AccountVerification } from "./types";
 
 const ALL: Record<string, BillSupplier> = {
   flutterwave: flutterwaveSupplier,
   vtpass: vtpassSupplier,
+  esimaccess: esimAccessSupplier,
 };
 
 // Flutterwave codes were stored unprefixed before suppliers existed, so an
@@ -30,7 +32,9 @@ export function splitBillerCode(prefixed: string): { supplier: BillSupplier; bil
 
 /** First configured supplier (in preference order) that returns networks. */
 export async function listNetworks(type: BillType): Promise<BillNetwork[]> {
-  for (const supplier of ordered()) {
+  // eSIMs come from their own supplier, never from the airtime/bills order.
+  const candidates = type === "ESIM" ? [esimAccessSupplier].filter((s) => s.isConfigured()) : ordered();
+  for (const supplier of candidates) {
     try {
       const networks = await supplier.listNetworks(type);
       if (networks.length > 0) {

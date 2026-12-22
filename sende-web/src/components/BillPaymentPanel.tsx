@@ -79,6 +79,7 @@ export default function BillPaymentPanel({ initialType = "AIRTIME" }: { initialT
   const [clientSecret, setClientSecret] = useState<string | null>(null);
   const [pendingSubmit, setPendingSubmit] = useState<{ ref: string; sendAmountMinor: string } | null>(null);
   const [ngnEnabled, setNgnEnabled] = useState(false);
+  const [esimEnabled, setEsimEnabled] = useState(false);
   const [returnMessage, setReturnMessage] = useState<string | null>(null);
 
   const isNgn = sendCurrency === "NGN";
@@ -87,12 +88,13 @@ export default function BillPaymentPanel({ initialType = "AIRTIME" }: { initialT
   useEffect(() => {
     Promise.all([
       api.listCorridors(),
-      api.getConfig().catch(() => ({ ngnCheckout: false })),
+      api.getConfig().catch(() => ({ ngnCheckout: false, features: { esim: false } })),
     ]).then(([{ corridors }, config]) => {
       const ngCorridors = corridors.filter((c) => c.receiveCountry === "NG");
       setCorridors(ngCorridors);
       const ngn = Boolean(config.ngnCheckout);
       setNgnEnabled(ngn);
+      setEsimEnabled(Boolean((config as { features?: { esim?: boolean } }).features?.esim));
       if (ngn) setSendCurrency("NGN");
       else if (ngCorridors.length > 0 && ngCorridors[0]) setSendCurrency(ngCorridors[0].sendCurrency);
       setCorridorsLoaded(true);
@@ -198,7 +200,8 @@ export default function BillPaymentPanel({ initialType = "AIRTIME" }: { initialT
   }, [type, selectedNetwork, meterType, accountRef]);
 
   const needsAccount = type === "ELECTRICITY" || type === "TV";
-  const usesBundles = type === "DATA" || type === "TV";
+  const usesBundles = type === "DATA" || type === "TV" || type === "ESIM";
+  const needsPhone = type !== "ESIM";
 
   async function verifyAccountNow() {
     if (!selectedNetwork || !accountRef.trim()) return;
@@ -283,7 +286,7 @@ export default function BillPaymentPanel({ initialType = "AIRTIME" }: { initialT
   // hosted page (card, bank transfer or USSD). Delivery happens only after
   // Paystack confirms payment.
   async function startNgnCheckout() {
-    if (!selectedNetwork || !phoneNumber || belowMinimum) return;
+    if (!selectedNetwork || (needsPhone && !phoneNumber) || belowMinimum) return;
     if (usesBundles && !selectedBundle) return;
     if (needsAccount && !verified) return;
     setError(null);
@@ -300,7 +303,7 @@ export default function BillPaymentPanel({ initialType = "AIRTIME" }: { initialT
           network: selectedNetwork.network,
           billerCode: selectedNetwork.billerCode,
           itemCode,
-          phoneNumber,
+          phoneNumber: needsPhone ? phoneNumber : undefined,
           accountRef: needsAccount ? accountRef.trim() : undefined,
           ngnAmountMinor: usesBundles ? undefined : String(Math.round(Number(ngnAmount) * 100)),
         },
@@ -328,7 +331,7 @@ export default function BillPaymentPanel({ initialType = "AIRTIME" }: { initialT
   }
 
   async function startPayment() {
-    if (!selectedNetwork || !phoneNumber || !sendCurrency) return;
+    if (!selectedNetwork || (needsPhone && !phoneNumber) || !sendCurrency) return;
     if (usesBundles && !selectedBundle) return;
     if (needsAccount && !verified) return;
     if (!usesBundles && !(Number(ngnAmount) > 0)) return;
@@ -388,7 +391,7 @@ export default function BillPaymentPanel({ initialType = "AIRTIME" }: { initialT
   }
 
   async function submitBillPayment(paymentIntentId: string, sendAmountMinor: string, ref: string) {
-    if (!selectedNetwork || !phoneNumber || !sendCurrency) return;
+    if (!selectedNetwork || (needsPhone && !phoneNumber) || !sendCurrency) return;
     setError(null);
     setSending(true);
     try {
@@ -404,7 +407,7 @@ export default function BillPaymentPanel({ initialType = "AIRTIME" }: { initialT
           network: selectedNetwork.network,
           billerCode: selectedNetwork.billerCode,
           itemCode,
-          phoneNumber,
+          phoneNumber: needsPhone ? phoneNumber : undefined,
           accountRef: needsAccount ? accountRef.trim() : undefined,
           ngnAmountMinor,
           sendCurrency,
@@ -489,10 +492,11 @@ export default function BillPaymentPanel({ initialType = "AIRTIME" }: { initialT
             <option value="DATA">Data bundle</option>
             <option value="ELECTRICITY">Electricity</option>
             <option value="TV">TV subscription</option>
+            {esimEnabled && <option value="ESIM">Travel eSIM</option>}
           </select>
         </label>
         <label>
-          {type === "ELECTRICITY" ? "Electricity company" : type === "TV" ? "TV provider" : "Network"}
+          {type === "ELECTRICITY" ? "Electricity company" : type === "TV" ? "TV provider" : type === "ESIM" ? "Destination" : "Network"}
           <select
             value={selectedNetwork?.billerCode ?? ""}
             onChange={(e) => setSelectedNetwork(networks.find((n) => n.billerCode === e.target.value) ?? null)}
@@ -545,6 +549,7 @@ export default function BillPaymentPanel({ initialType = "AIRTIME" }: { initialT
             {verifyError && <p className="error">{verifyError}</p>}
           </div>
         )}
+        {needsPhone && (
         <label>
           {needsAccount ? "Your phone number (for the receipt)" : "Phone number"}
           <input
@@ -557,15 +562,18 @@ export default function BillPaymentPanel({ initialType = "AIRTIME" }: { initialT
             }}
           />
         </label>
+        )}
         <p className="number-warning">
-          {needsAccount
+          {type === "ESIM"
+            ? "Your phone must support eSIM and be network-unlocked. You will get an install link right after payment. eSIMs cannot be refunded once delivered. If we fail to deliver, you are refunded automatically."
+            : needsAccount
             ? "Check the name shown after Verify matches the account holder. Payments to the wrong meter or smartcard cannot be recovered. If the provider fails to deliver, you are refunded automatically."
             : "Double-check this number. Airtime and data sent to the wrong number cannot be recovered or refunded. If the network fails to deliver, you are refunded automatically."}
         </p>
 
         {usesBundles ? (
           <div className="bundle-picker">
-            <span className="hint">{type === "TV" ? "Choose a package" : "Choose a data bundle"}</span>
+            <span className="hint">{type === "TV" ? "Choose a package" : type === "ESIM" ? "Choose a data plan" : "Choose a data bundle"}</span>
             {loadingBundles && <p className="muted">Loading bundles…</p>}
             {!loadingBundles && selectedNetwork && bundles.length === 0 && (
               <p className="muted">No bundles found for this network right now.</p>
@@ -626,7 +634,7 @@ export default function BillPaymentPanel({ initialType = "AIRTIME" }: { initialT
           <div className="price-breakdown">
             <div className="price-row">
               <span>
-                {{ AIRTIME: "Airtime", DATA: "Data bundle", ELECTRICITY: "Electricity", TV: "TV subscription" }[type]} (₦{(targetNgnMinor / 100).toLocaleString()})
+                {{ AIRTIME: "Airtime", DATA: "Data bundle", ELECTRICITY: "Electricity", TV: "TV subscription", ESIM: "Travel eSIM" }[type]} (₦{(targetNgnMinor / 100).toLocaleString()})
               </span>
               <span>{money(price.baseMinor, sendCurrency)}</span>
             </div>
@@ -655,8 +663,14 @@ export default function BillPaymentPanel({ initialType = "AIRTIME" }: { initialT
           <label className="checkbox-label number-confirm">
             <input type="checkbox" checked={numberConfirmed} onChange={(e) => setNumberConfirmed(e.target.checked)} />
             <span>
-              I have checked that <strong>{(needsAccount ? accountRef : phoneNumber) || "the number"}</strong> is
-              correct and I understand there is no refund for a wrong {needsAccount ? "meter or smartcard" : "number"}.
+              {type === "ESIM" ? (
+                "I have checked that my phone supports eSIM and the destination is correct. I understand there is no refund once the eSIM is delivered."
+              ) : (
+                <>
+                  I have checked that <strong>{(needsAccount ? accountRef : phoneNumber) || "the number"}</strong> is
+                  correct and I understand there is no refund for a wrong {needsAccount ? "meter or smartcard" : "number"}.
+                </>
+              )}
             </span>
           </label>
         )}
@@ -714,7 +728,7 @@ export default function BillPaymentPanel({ initialType = "AIRTIME" }: { initialT
             className="btn-primary"
             disabled={
               !selectedNetwork ||
-              !phoneNumber ||
+              (needsPhone && !phoneNumber) ||
               !sendCurrency ||
               creatingIntent ||
               belowMinimum ||
@@ -747,11 +761,18 @@ export default function BillPaymentPanel({ initialType = "AIRTIME" }: { initialT
               {history.map((b) => (
                 <tr key={b.id}>
                   <td>{new Date(b.createdAt).toLocaleString()}</td>
-                  <td>{{ AIRTIME: "Airtime", DATA: "Data", ELECTRICITY: "Electricity", TV: "TV" }[b.type]}</td>
+                  <td>{{ AIRTIME: "Airtime", DATA: "Data", ELECTRICITY: "Electricity", TV: "TV", ESIM: "eSIM" }[b.type]}</td>
                   <td>
                     {b.network}
                     {b.deliveryToken && b.type === "ELECTRICITY" && (
                       <div className="hint">Token: {b.deliveryToken}</div>
+                    )}
+                    {b.deliveryToken && b.type === "ESIM" && (
+                      <div className="hint">
+                        <a href={b.deliveryToken} target="_blank" rel="noopener noreferrer">
+                          Install eSIM
+                        </a>
+                      </div>
                     )}
                   </td>
                   <td>

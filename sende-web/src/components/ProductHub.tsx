@@ -6,7 +6,7 @@ type Features = { sendMoney: boolean; wallet: boolean; bills: boolean; esim: boo
 interface Props {
   features: Features;
   userEmail?: string;
-  onOpenBills: (type?: "AIRTIME" | "DATA" | "ELECTRICITY" | "TV") => void;
+  onOpenBills: (type?: "AIRTIME" | "DATA" | "ELECTRICITY" | "TV" | "ESIM") => void;
   onOpenSend: () => void;
 }
 
@@ -69,7 +69,7 @@ export default function ProductHub({ features, userEmail, onOpenBills, onOpenSen
       icon: "🌍",
       title: "Travel eSIM",
       desc: "Data for 150+ countries",
-      action: () => setWaitlistFor("ESIM"),
+      action: features.esim ? () => onOpenBills("ESIM") : () => setWaitlistFor("ESIM"),
       soon: !features.esim,
     },
     {

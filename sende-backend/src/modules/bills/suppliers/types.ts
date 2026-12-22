@@ -2,7 +2,7 @@ import type { BillNetwork, BillDataBundle } from "../../payout/payout.service";
 
 export type { BillNetwork, BillDataBundle };
 
-export type BillType = "AIRTIME" | "DATA" | "ELECTRICITY" | "TV";
+export type BillType = "AIRTIME" | "DATA" | "ELECTRICITY" | "TV" | "ESIM";
 
 export interface SupplierPayRequest {
   type: BillType;

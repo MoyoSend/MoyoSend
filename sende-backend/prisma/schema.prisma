@@ -389,6 +389,7 @@ enum BillPaymentType {
   DATA
   ELECTRICITY
   TV
+  ESIM
 }
 
 enum BillPaymentStatus {

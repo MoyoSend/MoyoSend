@@ -6,11 +6,16 @@ import { requireIdempotencyKey, getIdempotencyKey } from "../../middleware/idemp
 import { listNetworks, listDataBundles, verifyBillAccount } from "./suppliers/registry";
 import { createAndProcessBillPayment, createNgnBillCheckout, completePaystackBill } from "./bill.service";
 import { ComplianceHoldError } from "../transactions/transactions.service";
-import { requireFeature } from "../features/features";
+import { requireFeature, features } from "../features/features";
 import { priceBill, priceBillNgn, MIN_BILL_NGN_MINOR, MIN_BILL_NGN_LOCAL_MINOR } from "./bills.pricing";
 import { isPaystackConfigured } from "../payments/paystack.service";
 
-const billTypeEnum = z.enum(["AIRTIME", "DATA", "ELECTRICITY", "TV"]);
+const billTypeEnum = z.enum(["AIRTIME", "DATA", "ELECTRICITY", "TV", "ESIM"]);
+
+// eSIMs are gated by their own switch, separate from the bills switch.
+function esimBlocked(type: string) {
+  return type === "ESIM" && !features.esim;
+}
 
 const createBillPaymentSchema = z
   .object({
@@ -18,7 +23,7 @@ const createBillPaymentSchema = z
     network: z.string().min(1),
     billerCode: z.string().min(1),
     itemCode: z.string().min(1),
-    phoneNumber: z.string().min(5),
+    phoneNumber: z.string().min(5).default("not-applicable"), // eSIM orders have no phone number
     accountRef: z.string().min(3).max(40).optional(),
     ngnAmountMinor: z.coerce.bigint().positive().optional(),
     sendCurrency: z.string().length(3),
@@ -35,6 +40,7 @@ export default async function billsRoutes(app: FastifyInstance) {
 
   app.get("/bills/networks", async (req, reply) => {
     const query = z.object({ type: billTypeEnum }).parse(req.query);
+    if (esimBlocked(query.type)) return reply.send({ networks: [] });
     const networks = await listNetworks(query.type);
     return reply.send({ networks });
   });
@@ -118,11 +124,12 @@ export default async function billsRoutes(app: FastifyInstance) {
           network: z.string().min(1),
           billerCode: z.string().min(1),
           itemCode: z.string().min(1),
-          phoneNumber: z.string().min(5),
+          phoneNumber: z.string().min(5).default("not-applicable"),
           accountRef: z.string().min(3).max(40).optional(),
           ngnAmountMinor: z.coerce.bigint().positive().optional(),
         })
         .parse(req.body);
+      if (esimBlocked(body.type)) return reply.code(403).send({ error: "This feature is not available yet" });
       const user = await prisma.user.findUniqueOrThrow({ where: { id: req.user.sub } });
       try {
         const out = await createNgnBillCheckout({
@@ -158,6 +165,7 @@ export default async function billsRoutes(app: FastifyInstance) {
     },
     async (req, reply) => {
       const body = createBillPaymentSchema.parse(req.body);
+      if (esimBlocked(body.type)) return reply.code(403).send({ error: "This feature is not available yet" });
       const idempotencyKey = getIdempotencyKey(req);
 
       try {
