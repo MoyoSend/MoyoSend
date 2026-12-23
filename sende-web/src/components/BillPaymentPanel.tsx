@@ -80,6 +80,9 @@ export default function BillPaymentPanel({ initialType = "AIRTIME" }: { initialT
   const [pendingSubmit, setPendingSubmit] = useState<{ ref: string; sendAmountMinor: string } | null>(null);
   const [ngnEnabled, setNgnEnabled] = useState(false);
   const [esimEnabled, setEsimEnabled] = useState(false);
+  // NGN per 1 unit of the customer's currency, so plan cards can show prices
+  // in the currency they will actually pay in (null while loading / for NGN).
+  const [cardRate, setCardRate] = useState<number | null>(null);
   const [returnMessage, setReturnMessage] = useState<string | null>(null);
 
   const isNgn = sendCurrency === "NGN";
@@ -234,6 +237,21 @@ export default function BillPaymentPanel({ initialType = "AIRTIME" }: { initialT
       .catch(() => setBundles([]))
       .finally(() => setLoadingBundles(false));
   }, [usesBundles, selectedNetwork]);
+
+  useEffect(() => {
+    setCardRate(null);
+    if (!sendCurrency || sendCurrency === "NGN") return;
+    let cancelled = false;
+    api
+      .getBillPrice(sendCurrency, 200_000)
+      .then((p) => {
+        if (!cancelled) setCardRate(p.rate);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [sendCurrency]);
 
   useEffect(() => {
     api.listBillPayments().then(({ billPayments }) => setHistory(billPayments));
@@ -590,7 +608,11 @@ export default function BillPaymentPanel({ initialType = "AIRTIME" }: { initialT
                   <div className="bundle-card-meta">
                     {b.validityDays ? `${b.validityDays} day${b.validityDays === 1 ? "" : "s"}` : "—"}
                   </div>
-                  <div className="bundle-card-price">NGN {(Number(b.amountNgnMinor) / 100).toFixed(2)}</div>
+                  <div className="bundle-card-price">
+                    {!isNgn && cardRate
+                      ? money(Math.ceil(Number(b.amountNgnMinor) / cardRate), sendCurrency)
+                      : `NGN ${(Number(b.amountNgnMinor) / 100).toFixed(2)}`}
+                  </div>
                 </button>
               ))}
             </div>
