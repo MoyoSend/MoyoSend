@@ -7,7 +7,7 @@ import { listNetworks, listDataBundles, verifyBillAccount } from "./suppliers/re
 import { createAndProcessBillPayment, createNgnBillCheckout, completePaystackBill } from "./bill.service";
 import { ComplianceHoldError } from "../transactions/transactions.service";
 import { requireFeature, features } from "../features/features";
-import { priceBill, priceBillNgn, MIN_BILL_NGN_MINOR, MIN_BILL_NGN_LOCAL_MINOR } from "./bills.pricing";
+import { priceBill, priceBillNgn, MIN_BILL_NGN_MINOR, MIN_ESIM_NGN_MINOR, MIN_BILL_NGN_LOCAL_MINOR } from "./bills.pricing";
 import { isPaystackConfigured } from "../payments/paystack.service";
 
 const billTypeEnum = z.enum(["AIRTIME", "DATA", "ELECTRICITY", "TV", "ESIM"]);
@@ -73,10 +73,15 @@ export default async function billsRoutes(app: FastifyInstance) {
   // precisely what they'll pay (rate, service fee, total) before they pay.
   app.get("/bills/price", async (req, reply) => {
     const query = z
-      .object({ sendCurrency: z.string().length(3), ngnAmountMinor: z.coerce.bigint().positive() })
+      .object({
+        sendCurrency: z.string().length(3),
+        ngnAmountMinor: z.coerce.bigint().positive(),
+        type: billTypeEnum.optional(),
+      })
       .parse(req.query);
-    if (query.ngnAmountMinor < MIN_BILL_NGN_MINOR) {
-      return reply.badRequest("The minimum order is ₦2,000");
+    const minCard = query.type === "ESIM" ? MIN_ESIM_NGN_MINOR : MIN_BILL_NGN_MINOR;
+    if (query.ngnAmountMinor < minCard) {
+      return reply.badRequest(`The minimum order is ₦${(Number(minCard) / 100).toLocaleString()}`);
     }
     const price = await priceBill(query.sendCurrency, query.ngnAmountMinor);
     return reply.send({
@@ -86,7 +91,7 @@ export default async function billsRoutes(app: FastifyInstance) {
       baseMinor: price.baseMinor.toString(),
       feeMinor: price.feeMinor.toString(),
       totalMinor: price.totalMinor.toString(),
-      minNgnMinor: MIN_BILL_NGN_MINOR.toString(),
+      minNgnMinor: minCard.toString(),
     });
   });
 

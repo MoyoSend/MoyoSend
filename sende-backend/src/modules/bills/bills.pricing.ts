@@ -15,6 +15,8 @@ import { env } from "../../config/env";
 // Minimum bill size in kobo (₦2,000). Below this the fixed part of the card
 // fee makes the fee look absurd next to the amount and the order loses money.
 export const MIN_BILL_NGN_MINOR = 200_000n;
+// Travel eSIMs carry a healthy markup, so smaller card orders (₦1,500) still pay for themselves.
+export const MIN_ESIM_NGN_MINOR = 150_000n;
 
 // Flat part of the service fee per send currency, in minor units.
 const FLAT_FEE_MINOR: Record<string, bigint> = {

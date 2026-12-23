@@ -86,7 +86,7 @@ export default function BillPaymentPanel({ initialType = "AIRTIME" }: { initialT
   const [returnMessage, setReturnMessage] = useState<string | null>(null);
 
   const isNgn = sendCurrency === "NGN";
-  const minNgnMinor = isNgn ? (type === "ELECTRICITY" ? 200_000 : MIN_NGN_LOCAL_MINOR) : MIN_NGN_MINOR;
+  const minNgnMinor = isNgn ? (type === "ELECTRICITY" ? 200_000 : MIN_NGN_LOCAL_MINOR) : type === "ESIM" ? 150_000 : MIN_NGN_MINOR;
 
   useEffect(() => {
     Promise.all([
@@ -278,7 +278,7 @@ export default function BillPaymentPanel({ initialType = "AIRTIME" }: { initialT
           feeMinor: p.feeMinor,
           totalMinor: p.totalMinor,
         }))
-      : api.getBillPrice(sendCurrency, Math.round(targetNgnMinor));
+      : api.getBillPrice(sendCurrency, Math.round(targetNgnMinor), type);
     request
       .then((p) => {
         if (cancelled) return;
@@ -344,7 +344,7 @@ export default function BillPaymentPanel({ initialType = "AIRTIME" }: { initialT
   // Exact amount to charge right now — fetched fresh when the user taps Pay.
   async function computeChargeAmount(): Promise<string | null> {
     if (!targetNgnMinor || targetNgnMinor <= 0 || belowMinimum) return null;
-    const p = await api.getBillPrice(sendCurrency, Math.round(targetNgnMinor));
+    const p = await api.getBillPrice(sendCurrency, Math.round(targetNgnMinor), type);
     return p.totalMinor;
   }
 

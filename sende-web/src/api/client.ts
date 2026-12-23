@@ -307,7 +307,7 @@ export const api = {
       }`
     ),
 
-  getBillPrice: (sendCurrency: string, ngnAmountMinor: number) =>
+  getBillPrice: (sendCurrency: string, ngnAmountMinor: number, type?: BillKind) =>
     request<{
       sendCurrency: string;
       ngnAmountMinor: string;
@@ -316,7 +316,7 @@ export const api = {
       feeMinor: string;
       totalMinor: string;
       minNgnMinor: string;
-    }>(`/bills/price?sendCurrency=${sendCurrency}&ngnAmountMinor=${ngnAmountMinor}`),
+    }>(`/bills/price?sendCurrency=${sendCurrency}&ngnAmountMinor=${ngnAmountMinor}${type ? `&type=${type}` : ""}`),
 
   listDataBundles: (billerCode: string) =>
     request<{ bundles: BillDataBundle[] }>(`/bills/data-bundles?billerCode=${encodeURIComponent(billerCode)}`),

@@ -6,6 +6,7 @@ import {
   priceBill,
   priceBillNgn,
   MIN_BILL_NGN_MINOR,
+  MIN_ESIM_NGN_MINOR,
   MIN_BILL_NGN_LOCAL_MINOR,
   MAX_DAILY_NGN_LOCAL_MINOR,
 } from "./bills.pricing";
@@ -92,8 +93,9 @@ export async function createAndProcessBillPayment(input: CreateBillPaymentInput)
   // good payment. We still compute today's minimum acceptable amount as a
   // floor, to reject a stale quote that would undercharge what's needed to
   // cover the NGN being delivered.
-  if (ngnAmountMinor < MIN_BILL_NGN_MINOR) {
-    throw new Error("The minimum order is ₦2,000");
+  const minCard = input.type === "ESIM" ? MIN_ESIM_NGN_MINOR : MIN_BILL_NGN_MINOR;
+  if (ngnAmountMinor < minCard) {
+    throw new Error(`The minimum order is ₦${(Number(minCard) / 100).toLocaleString()}`);
   }
   const price = await priceBill(input.sendCurrency, ngnAmountMinor);
   const feeAmountMinor = price.feeMinor;
