@@ -71,7 +71,10 @@ function signedHeaders(body: string): Record<string, string> {
   const accessCode = env.ESIMACCESS_ACCESS_CODE ?? "";
   const timestamp = Date.now().toString();
   const requestId = randomUUID();
-  const signature = createHmac("sha256", accessCode)
+  // The console issues a separate SecretKey, which signs requests. (Fall
+  // back to the access code only if no secret has been configured.)
+  const signingKey = env.ESIMACCESS_SECRET_KEY || accessCode;
+  const signature = createHmac("sha256", signingKey)
     .update(timestamp + requestId + accessCode + body)
     .digest("hex")
     .toLowerCase();

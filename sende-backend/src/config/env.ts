@@ -63,6 +63,7 @@ const envSchema = z.object({
   // API id and the signing key. ESIM_MARKUP_BPS is our margin on the
   // wholesale price (3000 = 30%); change it in Railway without a deploy.
   ESIMACCESS_ACCESS_CODE: z.string().optional(),
+  ESIMACCESS_SECRET_KEY: z.string().optional(),
   ESIM_MARKUP_BPS: z.coerce.number().int().min(0).max(20000).default(3000),
 
   // Paystack — collects naira payments (card, bank transfer, USSD) from
