@@ -68,9 +68,9 @@ export default function SignUpPage() {
             <span className="auth-brand-mark">M</span>
             MoyoSend
           </div>
-          <h2 className="auth-brand-tagline">Top up Nigeria from anywhere.</h2>
+          <h2 className="auth-brand-tagline">Bills, airtime and eSIMs, from anywhere.</h2>
           <p className="auth-brand-subtext">
-            Buy airtime and data and pay bills for family and friends. Clear prices, no hidden fees,
+            Buy airtime and data, pay electricity and TV bills, and get travel eSIMs, for yourself, family and friends. Clear prices, no hidden fees,
             instant delivery.
           </p>
           <svg className="auth-brand-illustration" viewBox="0 0 320 220" fill="none" xmlns="http://www.w3.org/2000/svg">

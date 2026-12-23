@@ -51,9 +51,9 @@ export default function ResetPasswordPage() {
             <span className="auth-brand-mark">M</span>
             MoyoSend
           </div>
-          <h2 className="auth-brand-tagline">Airtime, data and bills, sorted in seconds.</h2>
+          <h2 className="auth-brand-tagline">Airtime, data, electricity, TV and travel eSIMs, sorted in seconds.</h2>
           <p className="auth-brand-subtext">
-            Top up any Nigerian number from anywhere. Clear prices, no hidden fees, instant delivery.
+            Top up phones, pay electricity and TV bills, and get a travel eSIM, from anywhere. Clear prices, no hidden fees, instant delivery.
           </p>
           <svg className="auth-brand-illustration" viewBox="0 0 320 220" fill="none" xmlns="http://www.w3.org/2000/svg">
             <circle cx="160" cy="110" r="88" stroke="rgba(255,255,255,0.22)" strokeWidth="1.5" />
