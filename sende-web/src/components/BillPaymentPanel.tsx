@@ -794,6 +794,10 @@ export default function BillPaymentPanel({ initialType = "AIRTIME" }: { initialT
                         <a href={b.deliveryToken} target="_blank" rel="noopener noreferrer">
                           Install eSIM
                         </a>
+                        {" · "}
+                        <a href="/esim-help" target="_blank" rel="noopener noreferrer">
+                          How to install
+                        </a>
                       </div>
                     )}
                   </td>

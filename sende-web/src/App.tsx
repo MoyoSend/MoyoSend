@@ -9,6 +9,7 @@ import DashboardPage from "./pages/DashboardPage";
 import AdminPage from "./pages/AdminPage";
 import GetAppPage from "./pages/GetAppPage";
 import LegalPage from "./pages/LegalPage";
+import EsimHelpPage from "./pages/EsimHelpPage";
 
 export default function App() {
   return (
@@ -21,6 +22,7 @@ export default function App() {
           <Route path="/forgot-password" element={<ForgotPasswordPage />} />
           <Route path="/reset-password" element={<ResetPasswordPage />} />
           <Route path="/app" element={<GetAppPage />} />
+          <Route path="/esim-help" element={<EsimHelpPage />} />
           <Route path="/terms" element={<LegalPage doc="terms" />} />
           <Route path="/refund-policy" element={<LegalPage doc="refunds" />} />
           <Route path="/privacy" element={<LegalPage doc="privacy" />} />
