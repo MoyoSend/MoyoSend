@@ -202,6 +202,7 @@ export default function SignUpPage() {
               By creating an account you agree to our <Link to="/terms">Terms</Link>,{" "}
               <Link to="/refund-policy">Refund Policy</Link> and <Link to="/privacy">Privacy Policy</Link>.
             </p>
+            <p className="muted">Need help? Email <a href="mailto:support@moyosend.com">support@moyosend.com</a></p>
           </div>
         </div>
       </div>

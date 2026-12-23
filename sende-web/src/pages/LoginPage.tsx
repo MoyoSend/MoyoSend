@@ -143,6 +143,9 @@ export default function LoginPage() {
               <Link to="/terms">Terms</Link> · <Link to="/refund-policy">Refund Policy</Link> ·{" "}
               <Link to="/privacy">Privacy</Link>
             </p>
+            <p className="muted">
+              Need help? Email <a href="mailto:support@moyosend.com">support@moyosend.com</a>
+            </p>
           </div>
         </div>
       </div>

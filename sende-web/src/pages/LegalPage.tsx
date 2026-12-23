@@ -160,7 +160,7 @@ export default function LegalPage({ doc }: { doc: keyof typeof DOCS }) {
         ))}
         <p className="muted">
           <Link to="/terms">Terms</Link> · <Link to="/refund-policy">Refund Policy</Link> ·{" "}
-          <Link to="/privacy">Privacy</Link>
+          <Link to="/privacy">Privacy</Link> · <a href={`mailto:${CONTACT_EMAIL}`}>{CONTACT_EMAIL}</a>
         </p>
       </div>
     </div>

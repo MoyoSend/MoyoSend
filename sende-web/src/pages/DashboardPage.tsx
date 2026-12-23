@@ -328,6 +328,12 @@ export default function DashboardPage() {
       </main>
 
       <aside className="dashboard-side">
+        <div className="side-card">
+          <h3>Need help?</h3>
+          <p className="muted">
+            Email <a href="mailto:support@moyosend.com">support@moyosend.com</a>. Include your order date and amount.
+          </p>
+        </div>
         <div className="side-card side-card-trust">
           <h3>Bank-level security</h3>
           <p className="muted">
