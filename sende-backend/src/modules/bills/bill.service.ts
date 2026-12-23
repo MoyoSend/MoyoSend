@@ -545,3 +545,28 @@ export async function refundBillPayment(billPaymentId: string, reason: string) {
 
   logger.info({ billPaymentId, reason }, "bills.refunded");
 }
+
+/**
+ * Staff action: an order was marked refunded in our books but the money never
+ * went back to the customer's card/bank (flag CARD_REFUND_FAILED_REFUND_MANUALLY).
+ * Try the provider refund again and clear the flag if it goes through.
+ */
+export async function retryBillCardRefund(billPaymentId: string) {
+  const bill = await prisma.billPayment.findUniqueOrThrow({ where: { id: billPaymentId } });
+  if (bill.status !== "REFUNDED" || !bill.failureReason?.includes("CARD_REFUND_FAILED")) {
+    throw new Error("This order has no failed card refund to retry");
+  }
+  const reason = bill.failureReason.replace(/;?CARD_REFUND_FAILED_REFUND_MANUALLY/, "") || "retry";
+  if (bill.paymentProvider === "PAYSTACK" && bill.paystackReference) {
+    await refundTransaction(bill.paystackReference, reason);
+  } else if (bill.paymentIntentId) {
+    await refundPaymentIntent(
+      bill.paymentIntentId,
+      { billPaymentId, reason },
+      `refund_bill_${billPaymentId}_retry_${Date.now()}`
+    );
+  } else {
+    throw new Error("No payment reference to refund");
+  }
+  await prisma.billPayment.update({ where: { id: billPaymentId }, data: { failureReason: reason } });
+}

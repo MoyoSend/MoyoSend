@@ -7,6 +7,7 @@ import transactionsRoutes from "./modules/transactions/transactions.routes";
 import kycRoutes from "./modules/kyc/kyc.routes";
 import payoutRoutes from "./modules/payout/payout.routes";
 import adminRoutes from "./modules/admin/admin.routes";
+import adminBillsRoutes from "./modules/admin/admin.bills.routes";
 import corridorsRoutes from "./modules/corridors/corridors.routes";
 import referralsRoutes from "./modules/referrals/referrals.routes";
 import billsRoutes from "./modules/bills/bills.routes";
@@ -36,6 +37,7 @@ export async function buildApp() {
   await app.register(kycRoutes, { prefix: "/api/v1" });
   await app.register(payoutRoutes, { prefix: "/api/v1" });
   await app.register(adminRoutes, { prefix: "/api/v1" });
+  await app.register(adminBillsRoutes, { prefix: "/api/v1" });
   await app.register(corridorsRoutes, { prefix: "/api/v1" });
   await app.register(referralsRoutes, { prefix: "/api/v1" });
   await app.register(billsRoutes, { prefix: "/api/v1" });

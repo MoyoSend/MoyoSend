@@ -193,6 +193,21 @@ export const api = {
   adminRefundTransaction: (id: string, reason: string) =>
     request<{ status: string }>(`/admin/transactions/${id}/refund`, { method: "POST", body: { reason } }),
 
+  adminListBills: (filter: "attention" | "all") =>
+    request<{ bills: AdminBill[] }>(`/admin/bills?filter=${filter}`),
+
+  adminRecheckBill: (id: string) =>
+    request<{ status: string }>(`/admin/bills/${id}/recheck`, { method: "POST" }),
+
+  adminRefundBill: (id: string, reason: string) =>
+    request<{ status: string }>(`/admin/bills/${id}/refund`, { method: "POST", body: { reason } }),
+
+  adminRetryBillRefund: (id: string) =>
+    request<{ status: string }>(`/admin/bills/${id}/retry-refund`, { method: "POST" }),
+
+  adminResolveBill: (id: string, note: string) =>
+    request<{ status: string }>(`/admin/bills/${id}/resolve`, { method: "POST", body: { note } }),
+
   adminListPromoCodes: () => request<{ promoCodes: AdminPromoCode[] }>("/admin/promo-codes"),
 
   adminCreatePromoCode: (input: {
@@ -526,3 +541,21 @@ export interface AdminTransaction {
 }
 
 export { ApiError };
+
+export interface AdminBill {
+  id: string;
+  createdAt: string;
+  updatedAt: string;
+  userEmail: string;
+  type: BillKind;
+  network: string;
+  billerCode: string;
+  status: string;
+  failureReason: string | null;
+  sendAmount: string;
+  sendCurrency: string;
+  ngnAmountMinor: string;
+  paymentProvider: string;
+  providerTxRef: string | null;
+  deliveryToken: string | null;
+}

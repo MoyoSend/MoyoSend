@@ -64,6 +64,8 @@ const envSchema = z.object({
   // wholesale price (3000 = 30%); change it in Railway without a deploy.
   ESIMACCESS_ACCESS_CODE: z.string().optional(),
   ESIMACCESS_SECRET_KEY: z.string().optional(),
+  // Comma-separated emails allowed into the bills admin screen (in addition to ADMIN-role users).
+  ADMIN_EMAILS: z.string().optional(),
   ESIM_MARKUP_BPS: z.coerce.number().int().min(0).max(20000).default(3000),
 
   // Paystack — collects naira payments (card, bank transfer, USSD) from

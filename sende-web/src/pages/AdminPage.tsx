@@ -1,6 +1,7 @@
 import { FormEvent, useState } from "react";
 import { api, type AdminTransaction } from "../api/client";
 import PromoCodesPanel from "../components/PromoCodesPanel";
+import AdminBillsPanel from "../components/AdminBillsPanel";
 
 const STATUS_OPTIONS = [
   "CREATED",
@@ -28,7 +29,7 @@ const REFUNDABLE_STATUSES = new Set([
 ]);
 
 export default function AdminPage() {
-  const [section, setSection] = useState<"transactions" | "promoCodes">("transactions");
+  const [section, setSection] = useState<"transactions" | "bills" | "promoCodes">("bills");
   const [status, setStatus] = useState("");
   const [senderEmail, setSenderEmail] = useState("");
   const [transactions, setTransactions] = useState<AdminTransaction[]>([]);
@@ -82,6 +83,9 @@ export default function AdminPage() {
         >
           Transactions
         </button>
+        <button className={section === "bills" ? "tab active" : "tab"} onClick={() => setSection("bills")}>
+          Bills &amp; eSIM orders
+        </button>
         <button
           className={section === "promoCodes" ? "tab active" : "tab"}
           onClick={() => setSection("promoCodes")}
@@ -91,6 +95,8 @@ export default function AdminPage() {
       </div>
 
       {section === "promoCodes" && <PromoCodesPanel />}
+
+      {section === "bills" && <AdminBillsPanel />}
 
       {section === "transactions" && (
         <>
