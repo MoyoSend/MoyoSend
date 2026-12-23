@@ -1,8 +1,7 @@
-import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
+import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 import { prisma } from "../../db/client";
-import { env } from "../../config/env";
-import { requireAuth } from "../../middleware/auth";
+import { requireAuth, requireStaff } from "../../middleware/auth";
 import { recordAuditEvent } from "../../utils/audit";
 import {
   completePaystackBill,
@@ -18,24 +17,11 @@ import {
  * a manual check. Access: ADMIN / COMPLIANCE_OFFICER role, or an email listed
  * in the ADMIN_EMAILS variable. Every action writes an audit event.
  */
-async function requireBillsStaff(req: FastifyRequest, reply: FastifyReply) {
-  if (req.user.role === "ADMIN" || req.user.role === "COMPLIANCE_OFFICER") return;
-  const allowed = (env.ADMIN_EMAILS ?? "")
-    .split(",")
-    .map((e) => e.trim().toLowerCase())
-    .filter(Boolean);
-  if (allowed.length > 0) {
-    const user = await prisma.user.findUnique({ where: { id: req.user.sub }, select: { email: true } });
-    if (user && allowed.includes(user.email.toLowerCase())) return;
-  }
-  return reply.forbidden("You do not have permission to perform this action");
-}
-
 const MIN = 60 * 1000;
 
 export default async function adminBillsRoutes(app: FastifyInstance) {
   app.addHook("preHandler", requireAuth);
-  app.addHook("preHandler", requireBillsStaff);
+  app.addHook("preHandler", requireStaff);
 
   app.get("/admin/bills", async (req, reply) => {
     const query = z

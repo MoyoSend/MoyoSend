@@ -1,7 +1,7 @@
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 import { prisma } from "../../db/client";
-import { requireAuth, requireRole } from "../../middleware/auth";
+import { requireAuth, requireStaff } from "../../middleware/auth";
 import { recordAuditEvent } from "../../utils/audit";
 import { refundTransaction } from "../transactions/transactions.service";
 
@@ -15,7 +15,7 @@ export default async function adminRoutes(app: FastifyInstance) {
 
   app.get(
     "/admin/compliance/review-queue",
-    { preHandler: [requireRole("COMPLIANCE_OFFICER", "ADMIN")] },
+    { preHandler: [requireStaff] },
     async (_req, reply) => {
       const cases = await prisma.kycCase.findMany({
         where: { decision: "MANUAL_REVIEW" },
@@ -50,7 +50,7 @@ export default async function adminRoutes(app: FastifyInstance) {
 
   app.get(
     "/admin/transactions",
-    { preHandler: [requireRole("COMPLIANCE_OFFICER", "ADMIN")] },
+    { preHandler: [requireStaff] },
     async (req, reply) => {
       const query = searchQuerySchema.parse(req.query);
 
@@ -73,7 +73,7 @@ export default async function adminRoutes(app: FastifyInstance) {
 
   app.post(
     "/admin/transactions/:id/refund",
-    { preHandler: [requireRole("COMPLIANCE_OFFICER", "ADMIN")] },
+    { preHandler: [requireStaff] },
     async (req, reply) => {
       const params = z.object({ id: z.string().uuid() }).parse(req.params);
       const body = z.object({ reason: z.string().min(3) }).parse(req.body);
@@ -112,7 +112,7 @@ export default async function adminRoutes(app: FastifyInstance) {
 
   app.get(
     "/admin/promo-codes",
-    { preHandler: [requireRole("COMPLIANCE_OFFICER", "ADMIN")] },
+    { preHandler: [requireStaff] },
     async (_req, reply) => {
       const promoCodes = await prisma.promoCode.findMany({ orderBy: { createdAt: "desc" } });
       return reply.send({ promoCodes });
@@ -121,7 +121,7 @@ export default async function adminRoutes(app: FastifyInstance) {
 
   app.post(
     "/admin/promo-codes",
-    { preHandler: [requireRole("COMPLIANCE_OFFICER", "ADMIN")] },
+    { preHandler: [requireStaff] },
     async (req, reply) => {
       const body = createPromoCodeSchema.parse(req.body);
       const normalizedCode = body.code.trim().toUpperCase();
@@ -161,7 +161,7 @@ export default async function adminRoutes(app: FastifyInstance) {
 
   app.post(
     "/admin/promo-codes/:id/toggle-active",
-    { preHandler: [requireRole("COMPLIANCE_OFFICER", "ADMIN")] },
+    { preHandler: [requireStaff] },
     async (req, reply) => {
       const params = z.object({ id: z.string().uuid() }).parse(req.params);
       const promoCode = await prisma.promoCode.findUniqueOrThrow({ where: { id: params.id } });

@@ -2,6 +2,7 @@ import type { FastifyReply, FastifyRequest } from "fastify";
 import type { UserRole } from "@prisma/client";
 import { prisma } from "../db/client";
 import { verifyMfaCode } from "../modules/auth/auth.service";
+import { env } from "../config/env";
 
 declare module "@fastify/jwt" {
   interface FastifyJWT {
@@ -27,6 +28,23 @@ export function requireRole(...allowed: UserRole[]) {
       return reply.forbidden("You do not have permission to perform this action");
     }
   };
+}
+
+/**
+ * Staff guard: ADMIN / COMPLIANCE_OFFICER role, or an email listed in the
+ * ADMIN_EMAILS variable. Use after requireAuth.
+ */
+export async function requireStaff(req: FastifyRequest, reply: FastifyReply) {
+  if (req.user.role === "ADMIN" || req.user.role === "COMPLIANCE_OFFICER") return;
+  const allowed = (env.ADMIN_EMAILS ?? "")
+    .split(",")
+    .map((e) => e.trim().toLowerCase())
+    .filter(Boolean);
+  if (allowed.length > 0) {
+    const user = await prisma.user.findUnique({ where: { id: req.user.sub }, select: { email: true } });
+    if (user && allowed.includes(user.email.toLowerCase())) return;
+  }
+  return reply.forbidden("You do not have permission to perform this action");
 }
 
 /**
